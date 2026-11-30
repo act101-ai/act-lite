@@ -1961,7 +1961,7 @@ and adds nine skills: eight that you invoke and one shared skill.
 `work-graph` is a shared skill, not one you invoke. It defines the work-graph
 format that `plan-work` writes and `execute-work` runs, and holds the script
 that checks a work graph and runs its nodes (`start`, `keep`, `block`,
-`reopen`, `log`, `need`, `brief`, `report`), with each commit pushed.
+`decide`, `approve`, `log`, `brief`, `report`), with each commit pushed.
 `plan-work` and `execute-work` load it.
 
 The plugin is published in the

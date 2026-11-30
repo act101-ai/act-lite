@@ -19,6 +19,7 @@ cargo test --workspace --no-fail-fast
 cargo clippy --workspace --all-targets -- -D warnings
 cargo deny check
 python3 -m unittest discover -s tests/scripts -v
+python3 -m unittest discover -s tests/skills -v
 ```
 
 ## Releases

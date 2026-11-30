@@ -1,0 +1,24 @@
+name: Skills
+
+on:
+  push:
+    branches: [main]
+    paths: ['plugin/skills/**', 'tests/skills/**', '.github/workflows/skills.yml']
+  pull_request:
+    paths: ['plugin/skills/**', 'tests/skills/**', '.github/workflows/skills.yml']
+
+concurrency:
+  group: skills-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  skills:
+    name: skill tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: skill tests
+        run: python3 -m unittest discover -s tests/skills -v

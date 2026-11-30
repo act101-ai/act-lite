@@ -519,9 +519,9 @@ class TemplateTests(unittest.TestCase):
     def test_graph_and_node_templates_pass_check(self):
         import re
         with tempfile.TemporaryDirectory() as tmp:
-            # A repo with two files to cite: a rule cites the spec that the
-            # Authority line names, or an instruction file, or a quotation with
-            # its date (the citation check).
+            # A repo with files to cite: a rule cites the spec that the Authority
+            # line names, or an instruction file, or a row of decisions.md, or
+            # a quotation with its date (the citation check).
             repo = Path(tmp)
             (repo / ".git").mkdir()
             (repo / "spec.md").write_text("# spec\n", encoding="utf-8")
@@ -537,8 +537,14 @@ class TemplateTests(unittest.TestCase):
             for slot in ("<instruction file path>", "<instruction file>"):
                 graph = graph.replace(slot, "CLAUDE.md")
             graph = graph.replace("<rule the operator stated>", '"x"')
+            graph = graph.replace("<citation>", "D1")  # a row of the ledger below
+            (root / "design.md").write_text("# design\n", encoding="utf-8")
             graph = re.sub(r"<[^<>]+>", "x", graph)
             (root / "graph.md").write_text(graph + "\n", encoding="utf-8")
+            (root / "decisions.md").write_text(
+                "# Decisions\n\n| ID | Date | Decision | By | Reason | State |\n"
+                "|----|------|----------|----|--------|-------|\n"
+                "| D1 | 2026-10-21 | x | operator | — | approved 2026-10-21 \"x\" |\n", encoding="utf-8")
             node = self.block("node-template.md").replace("`<name>` (<id of the node that produces it>)", "—")
             node = re.sub(r"<[^<>]+>", "x", node)
             (root / "nodes").mkdir()
@@ -679,6 +685,116 @@ class ReviewFixTests(CoreCase):
             self.assertEqual(g.check(), [])
         finally:
             wg.EXT = saved
+
+
+LEDGER_HEAD = ("# Decisions\n\n| ID | Date | Decision | By | Reason | State |\n"
+               "|----|------|----------|----|--------|-------|\n")
+
+
+class DecisionsCheckTests(CoreCase):
+    """`check` validates decisions.md when it exists; a graph without it is valid."""
+
+    def ledger(self, *rows, head=LEDGER_HEAD, extra_header=""):
+        g = self.make([row("N1")], nodes={"N1": contract()}, extra_header=extra_header)
+        (g.root / "decisions.md").write_text(head + "".join(line + "\n" for line in rows), encoding="utf-8")
+        return g
+
+    def test_graph_without_a_ledger_is_valid(self):
+        g = self.make([row("N1")], nodes={"N1": contract()})
+        self.assertEqual(g.check(), [])
+
+    def test_valid_ledger_passes(self):
+        g = self.ledger(
+            "| D1 | 2026-11-29 | The design and the graph as pushed | author | — | approved 2026-11-29 \"go\" |",
+            "| D2 | 2026-11-29 | Cache by path | author | the spec leaves it open | replaced by D4 |",
+            "| D3 | 2026-11-29 | N1 BLOCKED after 3 attempts: acceptance exit 1 | author | the operator decides | open |",
+            "| D4 | 2026-11-29 | Cache by content hash | operator | faster | proposed |")
+        self.assertEqual(g.check(), [])
+        self.assertEqual([d.id for d in wg.decisions(wg.load(g.graph))], ["D1", "D2", "D3", "D4"])
+
+    def test_empty_ledger_passes(self):
+        self.assertEqual(self.ledger().check(), [])
+
+    def test_wrong_table_header_refused(self):
+        g = self.ledger(head="# Decisions\n\n| ID | Decision | State |\n|----|----------|-------|\n")
+        self.assertDefect(g, "decisions.md: no table with the header | ID | Date | Decision | By | Reason | State |")
+
+    def test_each_row_defect_is_one_line(self):
+        g = self.ledger(
+            "| D1 | 2026-11-29 | a | author | — | proposed |",
+            "| D1 | 2026-11-29 | b | author | — | proposed |",
+            "| X2 | 2026-11-29 | c | author | — | proposed |",
+            "| D3 | 2026-11-29 | d | lead | — | proposed |",
+            "| D4 | 2026-11-29 | e | author | — | maybe |",
+            "| D5 | 2026-11-29 | f | author | — | approved |",
+            "| D6 | 2026-11-29 | g | author | — | replaced by D9 |",
+            "| D7 | 2026-11-29 | h | author |")
+        defects = g.check()
+        for fragment in ("decisions.md: duplicate id D1",
+                         "decisions.md: id X2 is not of the form D<n>",
+                         "decisions.md: D3: By lead is not operator or author",
+                         "decisions.md: D4: State maybe is not",
+                         "decisions.md: D5: State approved is not",
+                         "decisions.md: D6: replaced by D9 names no row",
+                         "decisions.md: malformed row: | D7 |"):
+            self.assertEqual(sum(fragment in d for d in defects), 1, f"{fragment!r} in {defects}")
+        self.assertEqual(len(defects), 7, defects)
+
+    def test_ledger_row_id_is_a_citation(self):
+        approved = '| D1 | 2026-11-29 | a pull request after every row | operator | — | approved 2026-11-29 "yes" |'
+        self.assertEqual(self.ledger(approved, extra_header="**Workflows:** a pull request after every row — D1\n").check(), [])
+        g = self.ledger(approved, extra_header="**Workflows:** a pull request after every row — D2\n")
+        self.assertDefect(g, "Workflows: rule without a citation")
+        g = self.make([row("N1")], nodes={"N1": contract()}, extra_header="**Workflows:** commit rules — D1\n")
+        self.assertDefect(g, "Workflows: rule without a citation")  # no decisions.md: D1 names nothing
+
+    def test_conflict_marker_in_the_ledger_refused(self):
+        g = self.ledger("<<<<<<< HEAD")
+        self.assertDefect(g, "decisions.md:5: conflict marker")
+
+
+class HeaderFieldTests(CoreCase):
+    """The header needs no Review focus, Operator decisions or Needs operator; old ones are free text."""
+
+    def test_graph_without_the_removed_fields_passes(self):
+        g = self.make([row("N1")], nodes={"N1": contract()})
+        text = g.graph.read_text(encoding="utf-8")
+        for name in ("Review focus", "Operator decisions", "Needs operator", "## Plan"):
+            self.assertNotIn(name, text)
+        self.assertEqual(g.check(), [])
+
+    def test_old_sections_are_free_text(self):
+        old = ("## Operator decisions\n\n- no date and no quotation\n\n## Review focus\n\n1. x\n\n"
+               "## Needs operator\n\n- 2026-11-28 approve the list\n\n")
+        g = self.make([row("N1", state="IN-PROGRESS", refs="wt .worktrees/test/N1; risk=yes; attempts=1")],
+                      nodes={"N1": contract()}, extra_header="\n" + old)
+        self.assertEqual(g.check(), [])
+        self.assertEqual(wg.load(g.graph).rows[0].refs, "wt .worktrees/test/N1; risk=yes; attempts=1")
+
+
+class HelpTests(unittest.TestCase):
+    COMMANDS = ("check", "ready", "status", "archive", "start", "keep", "block", "log", "decide", "approve",
+                "brief", "report")
+
+    def help(self, *args):
+        out = io.StringIO()
+        with redirect_stdout(out), self.assertRaises(SystemExit) as raised:
+            wg.main([*args, "--help"])
+        self.assertEqual(raised.exception.code, 0)
+        return out.getvalue()
+
+    def test_help_lists_each_command_and_nothing_removed(self):
+        text = self.help()
+        for name in self.COMMANDS:
+            self.assertRegex(text, rf"(?m)^\s+{name}\b")
+        for gone in ("reopen", "need ", "--green-at-base", "--review", "followup", "risk"):
+            self.assertNotIn(gone, text)
+            self.assertNotIn(gone, wg.__doc__)
+
+    def test_each_run_command_has_its_help(self):
+        for name in self.COMMANDS[4:]:
+            with self.subTest(command=name):
+                self.assertIn("graph", self.help(name))
 
 
 if __name__ == "__main__":
