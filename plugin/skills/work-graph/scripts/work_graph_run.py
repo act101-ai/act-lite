@@ -24,14 +24,16 @@ the branch `<work branch>--<id>`. A node branch never changes graph.md,
 history.md or backlog.md: those change only on the work branch, in commits
 this tool makes. There is no discard: a failed attempt is counted, and the
 third one sets the node BLOCKED with its branch and checkout kept; reopen
-sets it IN-PROGRESS again on that branch after a re-plan.
+sets it IN-PROGRESS again on that branch after a re-plan. reopen sets a node
+that was blocked before start, and so has no branch, TODO again.
 
 start and keep refuse when the work branch is the default branch of the
 repository. Each command that commits (start, keep, block, reopen, log, need)
 pushes the work branch after its commit, to the upstream of the branch, else
-to origin; --no-push turns that off. A push that fails is reported as
-`push: FAILED <reason>` and is never an error exit and never an attempt. No
-command pushes to the default branch.
+to origin; --no-push turns that off. When the upstream is a default branch,
+the push goes to the branch of the same name as the work branch on origin. A
+push that fails is reported as `push: FAILED <reason>` and is never an error
+exit and never an attempt. No command pushes to the default branch.
 
 The repo profile is optional; an absent file turns its feature off:
 
@@ -55,6 +57,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import functools
 import json
 import os
 import re
@@ -99,6 +102,7 @@ INSTRUCTION_NAMES = ("CLAUDE.md", "AGENTS.md", "REVIEW.md")
 INSTRUCTION_PREFIX = "CONTRIBUTING"
 INSTRUCTION_DIRS = (".github/", ".claude/", "docs/agents/")
 DEFAULT_NAMES = ("main", "master")
+REMOTE_HEAD_TIMEOUT = 5  # seconds: the one question to the remote about its default branch
 GITHUB_RE = re.compile(r"^(?:https?://(?:[^@/]+@)?github\.com/|(?:ssh://)?git@github\.com[:/])"
                        r"([^/\s]+)/([^/\s]+?)(?:\.git)?/?$")
 QUOTE_RE = re.compile(r'"[^"]+"|“[^”]+”')
@@ -355,6 +359,7 @@ def context(graph, dry: bool) -> Context:
     work = git_out(top, "branch", "--show-current")
     if not work:
         raise Refusal(f"{top}: no current branch (detached HEAD); switch to the work branch")
+    remote_head.cache_clear()  # one command asks the remote at most once
     return Context(graph, top, work, root.relative_to(top).as_posix(), dry)
 
 
@@ -372,22 +377,51 @@ def profile(top: Path) -> dict[str, str]:
     return out
 
 
+@functools.lru_cache(maxsize=None)
+def remote_head(top: Path) -> str:
+    """The name of the branch that HEAD of the remote `origin` names, asked
+    from the remote. "" when there is no origin, the remote does not answer in
+    time, or the question fails: a failure is never an error."""
+    if not git_ok(top, "remote", "get-url", "origin"):
+        return ""
+    try:
+        done = subprocess.run(["git", "ls-remote", "--symref", "origin", "HEAD"], cwd=top, capture_output=True,
+                              text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=REMOTE_HEAD_TIMEOUT,
+                              env={**clean_env(), "GIT_TERMINAL_PROMPT": "0"})
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if done.returncode != 0:
+        return ""
+    for line in done.stdout.splitlines():
+        found = re.match(r"ref:\s+refs/heads/(\S+)\s+HEAD$", line)
+        if found:
+            return found.group(1)
+    return ""
+
+
+def default_name(top: Path) -> str:
+    """The name of the default branch of `origin`: the branch that origin/HEAD
+    names; when origin/HEAD is not set in this repository, the branch that the
+    remote names. "" when neither answers."""
+    head = git(top, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD", check=False)
+    name = head.stdout.strip().removeprefix("origin/") if head.returncode == 0 else ""
+    return name or remote_head(top)
+
+
 def default_ref(top: Path) -> str | None:
     """The default branch of `origin` as a remote-tracking ref, or None."""
-    head = git(top, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD", check=False)
-    if head.returncode == 0 and head.stdout.strip():
-        return head.stdout.strip()
-    for name in ("origin/main", "origin/master"):
-        if git_ok(top, "rev-parse", "--verify", "--quiet", f"refs/remotes/{name}"):
-            return name
+    name = default_name(top)
+    for ref in ((f"origin/{name}",) if name else ()) + tuple(f"origin/{fallback}" for fallback in DEFAULT_NAMES):
+        if git_ok(top, "rev-parse", "--verify", "--quiet", f"refs/remotes/{ref}"):
+            return ref
     return None
 
 
 def default_branches(top: Path) -> tuple[str, ...]:
     """The name of the default branch of the repository: the branch that
-    origin/HEAD names. When origin/HEAD does not resolve, `main` and `master`."""
-    head = git(top, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD", check=False)
-    name = head.stdout.strip().removeprefix("origin/") if head.returncode == 0 else ""
+    origin/HEAD names, else the branch that the remote names. When neither
+    answers, `main` and `master`."""
+    name = default_name(top)
     return (name,) if name else DEFAULT_NAMES
 
 
@@ -703,11 +737,14 @@ def fail_attempt(ctx: Context, node_id: str, failure: str, output: str = "", no_
 
 def push_target(ctx: Context) -> tuple[str, str] | None:
     """(remote, branch) the work branch is pushed to: its upstream, else the
-    branch of the same name on origin. None without an upstream and an origin."""
+    branch of the same name on origin. An upstream that is a default branch
+    (the work branch tracks `origin/main`) is not a push target: the branch of
+    the same name on origin is. None without a target."""
     remote = git(ctx.top, "config", "--get", f"branch.{ctx.work}.remote", check=False).stdout.strip()
     merge = git(ctx.top, "config", "--get", f"branch.{ctx.work}.merge", check=False).stdout.strip()
-    if remote and remote != "." and merge:
-        return remote, merge.removeprefix("refs/heads/")
+    target = merge.removeprefix("refs/heads/")
+    if remote and remote != "." and merge and target not in default_branches(ctx.top):
+        return remote, target
     if git_ok(ctx.top, "remote", "get-url", "origin"):
         return "origin", ctx.work
     return None
@@ -719,14 +756,12 @@ def push(ctx: Context, skip: bool) -> str:
     and a later push carries it. No command pushes to the default branch."""
     if skip:
         return "skipped (--no-push)"
+    if ctx.work in default_branches(ctx.top):
+        return f"skipped ({ctx.work} is the default branch; no command pushes to it)"
     found = push_target(ctx)
     if found is None:
         return "skipped (no upstream and no remote origin)"
     remote, target = found
-    defaults = default_branches(ctx.top)
-    for name in (target, ctx.work):
-        if name in defaults:
-            return f"skipped ({name} is the default branch; no command pushes to it)"
     done = git(ctx.top, "push", "-q", remote, f"{ctx.work}:refs/heads/{target}", check=False)
     if done.returncode != 0:
         return f"FAILED to {remote} {target}: {why(done)}"
@@ -919,9 +954,36 @@ def cmd_block(ctx: Context, args) -> int:
     return 0
 
 
+def reopen_unstarted(ctx: Context, row, reason: str, no_push: bool) -> int:
+    """reopen for a node that was blocked before start: it has no branch and no
+    checkout to continue on, so it is TODO again and `start` runs it."""
+    node_id = row.id
+    lines = list(ctx.graph.docs[wg.GRAPH])
+    lines[row.index] = row_line(lines[row.index], "TODO", wg.NONE)
+    entry = f"{node_id} re-planned: {reason}"
+    add_log(lines, log_line(entry))
+    if ctx.dry:
+        return planned([
+            f"set {node_id} TODO with Refs `{wg.NONE}`",
+            f"append the Log entry `{entry}`",
+            f"commit {ctx.rel(wg.GRAPH)} on {ctx.work}: work({node_id}): reopen",
+            push_plan(ctx, no_push),
+        ])
+    commit = save(ctx, lines, f"work({node_id}): reopen")
+    pushed = push(ctx, no_push)
+    print(f"node: {node_id}")
+    print("state: TODO")
+    print(f"refs: {wg.NONE}")
+    print(f"log: {entry}")
+    print(f"commit: {commit}")
+    print(f"push: {pushed}")
+    return 0
+
+
 def cmd_reopen(ctx: Context, args) -> int:
     """After a re-plan: a BLOCKED node is IN-PROGRESS again on its kept branch
-    and checkout, with the attempt count at 0. Nothing is deleted."""
+    and checkout, with the attempt count at 0. Nothing is deleted. A node that
+    was blocked before start has no branch: it is TODO again, with empty Refs."""
     graph, node_id = ctx.graph, args.id
     row = find_row(graph, node_id)
     if not row.state.startswith("BLOCKED("):
@@ -931,7 +993,7 @@ def cmd_reopen(ctx: Context, args) -> int:
         raise Refusal("--reason needs a text")
     branch = ctx.node_branch(node_id)
     if not git_ok(ctx.top, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"):
-        raise Refusal(f"{node_id}: the branch {branch} does not exist: reopen continues a node on its kept branch")
+        return reopen_unstarted(ctx, row, reason, args.no_push)
     match = WT_RE.search(row.refs)
     if match:
         wt_ref = match.group(1).strip()
@@ -1235,7 +1297,7 @@ def build_parser() -> argparse.ArgumentParser:
     block = add("block", "set the node BLOCKED; its branch and checkout stay", node=True)
     block.add_argument("--reason", required=True, help="why the node is blocked")
     reopen = add("reopen", "after a re-plan: a BLOCKED node is IN-PROGRESS again on its kept branch and checkout, "
-                 "attempts=0", node=True)
+                 "attempts=0; a node that was blocked before start is TODO again", node=True)
     reopen.add_argument("--reason", required=True, help="the re-plan; the Log entry is `<id> re-planned: <reason>`")
     log = add("log", "append a dated Log entry")
     log.add_argument("entry", help=f"the entry; the row is at most {wg.LOG_ENTRY_CAP} characters")

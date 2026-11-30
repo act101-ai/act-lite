@@ -118,9 +118,9 @@ class Repo:
     def text(self):
         return self.graph.read_text(encoding="utf-8")
 
-    def add_origin(self):
+    def add_origin(self, head="main"):
         origin = self.tmp / "origin.git"
-        git(self.tmp, "init", "-q", "--bare", "-b", "main", str(origin))
+        git(self.tmp, "init", "-q", "--bare", "-b", head, str(origin))
         git(self.root, "remote", "add", "origin", str(origin))
         return origin
 
@@ -305,6 +305,56 @@ class StartTests(RunCase):
         git(r.root, "branch", "-m", "trunk", "main")
         code, out = r.cli("start", "N1", "--no-push")
         self.assertEqual(code, 0, out)
+
+    def test_default_branch_is_asked_from_the_remote_without_origin_head(self):
+        r = self.repo()
+        r.add_origin(head="trunk")
+        git(r.root, "push", "-q", "origin", "work:trunk")
+        self.assertNotEqual(git(r.root, "symbolic-ref", "-q", "refs/remotes/origin/HEAD", check=False), "origin/trunk")
+        git(r.root, "branch", "-m", "work", "trunk")
+        code, out = r.cli("start", "N1")
+        self.assertEqual(code, 1, out)
+        self.assertIn("trunk is the default branch", out)
+        self.assertEqual(r.branches(), ["trunk"])
+        # The remote names the default branch: `main` is then a work branch like any other.
+        git(r.root, "branch", "-m", "trunk", "main")
+        code, out = r.cli("start", "N1")
+        self.assertEqual(code, 0, out)
+        self.assertIn("push: origin main", out.splitlines())
+
+    def test_remote_is_asked_once_and_its_failure_is_ignored(self):
+        r = self.repo()
+        r.add_origin(head="trunk")
+        git(r.root, "push", "-q", "origin", "work:trunk")
+        real, asked = subprocess.run, []
+
+        def spy(argv, *args, **kw):
+            if "ls-remote" in argv:
+                asked.append((argv, kw.get("timeout")))
+            return real(argv, *args, **kw)
+
+        with mock.patch.object(run.subprocess, "run", spy):
+            code, out = r.cli("start", "N1")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(asked), 1, asked)
+        self.assertEqual(asked[0][0][-4:], ["ls-remote", "--symref", "origin", "HEAD"])
+        self.assertIsNotNone(asked[0][1])  # a timeout: a remote that does not answer does not hang the command
+        # A remote that cannot be read: the fallback names decide.
+        git(r.root, "remote", "set-url", "origin", str(r.tmp / "absent.git"))
+        git(r.root, "branch", "-m", "work", "master")
+        code, out = r.cli("start", "N2")
+        self.assertEqual(code, 1, out)
+        self.assertIn("master is the default branch", out)
+
+    def test_risk_list_reads_the_default_branch_the_remote_names(self):
+        r = self.repo(nodes={"N1": contract(files="`src/auth/login.py`"), "N2": contract()},
+                      files={"docs/agents/risk-paths.txt": "src/auth/**\n"})
+        r.add_origin(head="trunk")
+        git(r.root, "push", "-q", "origin", "work:trunk")
+        r.commit(r.root, {"docs/agents/risk-paths.txt": "# emptied on the work branch\n"}, "weaken")
+        code, out = r.cli("start", "N1")
+        self.assertEqual(code, 0, out)
+        self.assertIn("risk: yes", out.splitlines())
 
     def test_start_pushes_the_work_branch(self):
         r = self.repo(rows=[row("N1"), row("N2")], nodes={"N1": contract(), "N2": contract()})
@@ -651,14 +701,36 @@ class ReopenTests(RunCase):
         self.assertIn("N1 is IN-PROGRESS, not BLOCKED", out)
         self.assertEqual(self.snapshot(r), before)
 
-    def test_reopen_needs_the_kept_branch(self):
+    def test_reopen_of_a_node_blocked_before_start_sets_it_todo(self):
         r = self.repo()
+        origin = r.add_origin()
         self.assertEqual(r.cli("block", "N1", "--reason", "needs the staging database")[0], 0)
         before = self.snapshot(r)
-        code, out = r.cli("reopen", "N1", "--reason", "x")
-        self.assertEqual(code, 1)
-        self.assertIn("the branch work--N1 does not exist", out)
+        code, out = r.cli("reopen", "N1", "--reason", "the database is there", "--dry-run")
+        self.assertEqual(code, 0, out)
+        self.assertIn("would: set N1 TODO with Refs `—`", out.splitlines())
         self.assertEqual(self.snapshot(r), before)
+        code, out = r.cli("reopen", "N1", "--reason", "the database is there")
+        self.assertEqual(code, 0, out)
+        node = r.row("N1")
+        self.assertEqual(node.state, "TODO")
+        self.assertEqual(node.refs, "—")
+        self.assertIn("N1 re-planned: the database is there", r.log_events())
+        self.assertEqual(r.subjects()[0], "work(N1): reopen")
+        self.assertEqual(r.changed(), [GRAPH])
+        self.assertEqual(git(r.root, "status", "--porcelain"), "")
+        self.assertEqual(r.branches(), ["work"])
+        self.assertFalse(r.wt("N1").exists())
+        self.assertEqual(wg.check(wg.load(r.graph)), [])
+        for line in ("node: N1", "state: TODO", "refs: —", "log: N1 re-planned: the database is there",
+                     "push: origin work"):
+            self.assertIn(line, out.splitlines())
+        self.assertEqual(git(origin, "rev-parse", "work"), r.head())
+        # The node starts as a new node.
+        code, out = r.cli("start", "N1")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(r.row("N1").state, "IN-PROGRESS")
+        self.assertEqual(r.row("N1").refs, "wt .worktrees/t/N1; risk=no; attempts=0")
 
     def test_reopen_needs_a_reason(self):
         r = self.blocked()
@@ -775,7 +847,7 @@ class BlockLogNeedTests(RunCase):
         self.assertEqual(r.row("N1").refs, "wt .worktrees/t/N1; risk=no; attempts=0")
         self.assertEqual(git(origin, "branch", "--format=%(refname:short)"), "")
 
-    def test_no_command_pushes_to_the_default_branch(self):
+    def test_upstream_on_the_default_branch_pushes_the_work_branch_by_name(self):
         r = self.repo()
         origin = r.add_origin()
         git(r.root, "push", "-q", "-u", "origin", "work:main")  # the upstream of `work` is origin main
@@ -785,11 +857,25 @@ class BlockLogNeedTests(RunCase):
             with self.subTest(command=args[0]):
                 code, out = r.cli(*args)
                 self.assertEqual(code, 0, out)
+                self.assertEqual(git(origin, "rev-parse", "main"), main)  # never the default branch
+                pushes = [line for line in out.splitlines() if line.startswith("push: ")]
+                self.assertEqual(pushes, ["push: origin work"], out)
+                self.assertEqual(git(origin, "rev-parse", "work"), r.head())
+        self.assertEqual(git(origin, "branch", "--format=%(refname:short)").split(), ["main", "work"])
+
+    def test_no_command_pushes_the_default_branch(self):
+        r = self.repo()
+        origin = r.add_origin()
+        git(r.root, "branch", "-m", "work", "main")
+        git(r.root, "push", "-q", "-u", "origin", "main")
+        main = git(origin, "rev-parse", "main")
+        for args in (("log", "an entry"), ("need", "a request"), ("block", "N1", "--reason", "x")):
+            with self.subTest(command=args[0]):
+                code, out = r.cli(*args)
+                self.assertEqual(code, 0, out)
                 self.assertEqual(git(origin, "rev-parse", "main"), main)
                 pushes = [line for line in out.splitlines() if line.startswith("push: ")]
-                self.assertEqual(len(pushes), 1, out)
-                self.assertIn("skipped", pushes[0])
-                self.assertIn("default branch", pushes[0])
+                self.assertEqual(pushes, ["push: skipped (main is the default branch; no command pushes to it)"], out)
         self.assertEqual(git(origin, "branch", "--format=%(refname:short)"), "main")
 
     def test_dry_run_changes_nothing(self):

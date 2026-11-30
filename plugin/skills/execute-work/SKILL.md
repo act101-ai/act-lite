@@ -157,7 +157,8 @@ If the tool is absent, skip this step.
    it, on the kept commits (common §10):
    - **Re-plan:** run `reopen <id> --reason "<text>"`. The node is
      `IN-PROGRESS` again on its kept branch and checkout, with the attempt
-     count at 0.
+     count at 0; a node that was blocked before `start` has no branch and
+     is `TODO` again, with empty Refs, for `start` to run.
    - **Split:** make the new nodes and run `check`. Set the old node
      `DROPPED(split into <ids>)` by hand edit, with a `log` entry. Its
      branch stays.
