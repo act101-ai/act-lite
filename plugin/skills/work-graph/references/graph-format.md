@@ -3,23 +3,25 @@
 The format of a work graph: its files, header, node table, node contracts,
 ready set, ledgers and validity. Normative for the skills that create and
 run a graph. Beside this file: the templates `graph-template.md` and
-`node-template.md` and the ledger contract `ledgers.md`.
+`node-template.md`, the ledger contract `ledgers.md`, and the shared
+process rules `process-common.md` (cited as "common §n").
 
 A work loop is a **work graph**. Nodes are units of work. Edges are
 dependencies. Every node whose dependencies are all done can run, in
-parallel. Each node runs as a bounded loop: a fixed acceptance check, an
-attempt, then keep or discard. The graph's files are its whole state, so any
-session continues it with one instruction: *"resume the work in
-`<graph path>`"*.
+parallel. Each node runs as a bounded loop: a fixed acceptance check that
+is red at the start, at most three attempts, then keep or `BLOCKED`. Nothing
+is discarded. The graph's files are its whole state, so any session
+continues it with one instruction: *"resume the work in `<graph path>`"*.
 
 The separation of powers:
 
 - **Specs own acceptance.** What "done" means lives in the spec. The graph
   points to spec sections and never restates them.
 - **`graph.md` owns order and state.** Which nodes exist, how they depend on
-  each other, what state each is in, which commits closed it.
-- **`nodes/<id>.md` owns the node.** Its contract, its plan, and the
-  checkboxes that are the resume state inside the node.
+  each other, what state each is in, which commits closed it. The tool
+  (common §10) writes the state; nobody edits it by hand.
+- **`nodes/<id>.md` owns the node.** Its contract and, for a node on a risk
+  path, its plan, whose checkboxes are the resume state inside the node.
 
 ## 1. Files
 
@@ -27,11 +29,18 @@ A graph lives in `docs/work/<program>/` unless the project has a convention.
 
 | File | Holds |
 |---|---|
-| `graph.md` | The header, the node table, and the Log. The only file a resume reads in full. |
-| `nodes/<id>.md` | One node's contract and plan. |
+| `graph.md` | The header, the node table, the "Needs operator" list and the Log. The only file a resume reads in full. |
+| `nodes/<id>.md` | One node's contract; its plan only on a risk path. |
 | `history.md` | Closed rows and old Log entries, moved verbatim. Append-only. |
+| `backlog.md` | Findings that do not block, one row each. |
 
 Templates: `graph-template.md` and `node-template.md`.
+
+A node branch never changes `graph.md`, `history.md` or `backlog.md`; `keep`
+refuses one that does. A backlog row sits under `## Nodes` in `backlog.md`,
+with the node-table header (§3): a free id, the finding in one line, state
+`TODO`, Capability `—`, and its source in Refs. It has no contract until
+the controller decides to fix it.
 
 ## 2. The header
 
@@ -47,14 +56,34 @@ The header fixes the boundaries before any work starts.
 - **Ledger:** optional (§6), with its citation.
 - **Workflows:** optional. The workflows adopted at creation: what each
   governs, and its citation.
+- **Operator decisions:** a block (`## Operator decisions`). Each line is
+  one decision the operator made for this work: the design approval, a
+  grant with its scope and its end condition, a named milestone, a changed
+  default. Each line holds the operator's words in double quotes and
+  their date (YYYY-MM-DD); `check` refuses a line without both. In precedence it is below the repo rule file and above the
+  skills (common §2). Only the operator's words go here; an agent's reading
+  of them does not.
 - **Global constraints:** project-wide requirements every node inherits, with
   exact values from the spec, and the project's hard rules copied verbatim.
-  Each cites its spec section, instruction file, or who approved it and when.
+  Each cites its spec section, its instruction file, or the operator's words
+  with their date.
 - **Verification floor:** the project's exact checks per surface, each with
   its citation.
 - **Review focus:** test obligations derived from the spec, not rules: input
   classes and failure modes no node's tests exercise, most likely first. Each
   line names the node that owns the test and its spec section.
+
+A header rule line (**Workflows:**, **Ledger:**, and each line of Global
+constraints) is valid only with a citation: the path of an existing project file outside the graph's
+directory, or a quotation in double quotes with its date (YYYY-MM-DD).
+"Session memory" is never a citation (§7; common §1).
+
+**Needs operator** (`## Needs operator`) is not part of the header. It is
+the list of what waits for the operator's word, one entry for each item.
+`need "<text>"` adds an entry with its date, and creates the section before
+the Log when it is absent. Execution never stops for an entry: it
+continues every step that does not depend on it (common §4). Each resume
+reads the list, and each report shows it.
 
 ## 3. The node table
 
@@ -62,18 +91,21 @@ The header fixes the boundaries before any work starts.
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
 | N1 | Parse config file | — | DONE | implementation | a1b2c3d; acceptance 12/12 |
-| N2 | Validate config | N1 | IN-PROGRESS | implementation | wt .worktrees/cfg/N2 |
+| N2 | Validate config | N1 | IN-PROGRESS | implementation | wt .worktrees/cfg/N2; risk=no; attempts=0 |
 | N3 | Config defaults | N1 | TODO | mechanical | — |
 ```
 
-- An ID is one or more capital letters, an optional `-`, then one or more
+- An id is one or more capital letters, an optional `-`, then one or more
   digits (`N3`, `HUD-12`).
-- States: `TODO` → `PLANNED` → `IN-PROGRESS` → `DONE`, or `BLOCKED(reason)`,
-  or `DROPPED(evidence)`.
+- States: `TODO` → `IN-PROGRESS` → `DONE`, or `BLOCKED(reason)`, or
+  `DROPPED(evidence)`. The tool sets them: `start` sets `IN-PROGRESS`,
+  `keep` sets `DONE`, and `block` or a third failed attempt sets `BLOCKED`.
+  `PLANNED` loads from a graph of an earlier version and is treated as
+  `TODO`; no step sets it now.
 - A row is at most 600 characters; a Log entry at most 300. Detail goes in
   the node file or the commit message.
 - Capability is one of `lookup`, `mechanical`, `implementation` or
-  `judgment`, chosen by the planning skill's capability table.
+  `judgment`, chosen by the capability table (common §7).
 - `Depends` and `Capability` live only here, never in the node file.
 - Backward compatibility: a table whose header has `Tier` in place of
   `Capability` loads, with its values mapped: `simple` → `mechanical`,
@@ -91,10 +123,13 @@ Every node gets a contract at creation, in `nodes/<id>.md`:
 **Files:** `src/config/validate.rs`, `tests/config_validate.rs`
 **Consumes:** `parse_config` (N1)
 **Produces:** `validate(cfg: &Config) -> Result<(), ConfigError>`
-**Acceptance:** the `config_validate` tests → all pass
-
-## Plan
+**Seams:** `validate` through the public `config` module
+**Demonstrates:** a config with a negative port is refused with `ConfigError::Port`
+**Acceptance:** `cargo test --test config_validate` → all pass; false when a negative port is accepted
 ```
+
+A contract holds no plan. Only a node on a risk path gets a `## Plan`
+section, which its implementer writes after `start` (`node-template.md`).
 
 - **Files:** the files the node creates or changes. Two nodes that share a
   file must have a dependency path between them.
@@ -102,12 +137,26 @@ Every node gets a contract at creation, in `nodes/<id>.md`:
   id. That node must be one this node depends on, directly or through
   others, and it must list the name under Produces.
 - **Produces:** each name later nodes may use, with its exact signature.
+- **Seams:** where a test drives the node's behaviour: the public interface
+  or the entry point, not the internals.
+- **Demonstrates:** optional. What can be shown on the work branch when the
+  node is done. A node that can demonstrate nothing alone is joined with
+  the node that needs it.
 - **Acceptance:** a check, in backticks, then `→` and the result that means
-  pass. It is fixed at creation and does not change between attempts. It is
+  pass, then the observation that shows it false. The tool runs the first
+  text in backticks on the line. It is red at the starting
+  commit: `start` runs it and refuses a check that passes. A node that
+  preserves behaviour adds `green at base: <reason>`, and `start` takes that
+  reason as `--green-at-base`. It is fixed at creation and does not change
+  between attempts. It is
   part of the contract, not a rule under the approval notice: it takes its
   authority from the spec and the skill's defaults; for a node created from a
   found defect, from the spec text and change-log line that record the
   defect, which approve no rule.
+- **Risk class:** not a field. The tool sets it from Files at `start`
+  (`risk=yes` or `risk=no` in Refs) and again from the real diff at `keep`,
+  against the repo's risk list (common §6). The strictest match wins.
+  Nobody writes it by hand.
 - **Premises:** optional. Each premise the node depends on that can fail at
   execution (a dependency's result, an external service, a device, a live
   check), with each outcome and the action the executor takes for it:
@@ -141,7 +190,7 @@ isolated checkout, unless the operator restricts this.
 When the operator asks for an issue tracker or any other ledger, use it in
 place of the node table, and cite the request in the **Ledger:** line.
 `graph.md` keeps the header and the Log, and its `## Nodes` section points
-to the ledger. Contracts and plans stay in `nodes/<id>.md`. `ledger.md` maps
+to the ledger. Contracts stay in `nodes/<id>.md`. `ledger.md` maps
 each operation to how the ledger does it. Prove every operation once on a
 scratch node before the graph is committed. A mapping that has not been
 proven is not used. With another ledger, archiving moves only old Log
@@ -152,7 +201,8 @@ entries; the ledger keeps the node history. The contract: `ledgers.md`.
 A graph is valid when it has no cycle, no edge to an unknown node, no
 missing contract field, no Consumes that does not resolve to a Produces of a
 node it depends on, no Files overlap between nodes with no path between
-them, a `parallel` setting that is a whole number or `off`, and no more
+them, a `parallel` setting that is a whole number or `off`, no header rule
+line without a citation (§2), no citation of "session memory", and no more
 closed rows or Log entries than the archive caps allow (25 closed rows and
 14 days of Log, counted back from the newest entry; with another ledger,
 only the Log window applies). These caps count closed rows. Open rows have

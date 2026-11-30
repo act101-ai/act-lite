@@ -1,103 +1,24 @@
 ---
 name: execute-work
-description: Runs a work graph to completion, schedules the ready nodes in parallel, plans and implements each node test-first in its own checkout through its fixed acceptance check and a verification stage, keeps or discards, archives, and hands the finished branch to delivery. Use when the operator asks to run, resume, continue or execute a plan, work loop, work graph or tracker ("run the graph", "resume the work loop", "continue the remediation loop", "execute the plan", "resume the work in docs/work/<program>/graph.md")).
+description: Runs a work graph to completion, schedules the ready nodes in parallel, implements each node test-first in its own checkout through its fixed acceptance check, reviews the nodes on a risk path, keeps each passing node, archives, runs one whole-branch review, and hands the finished branch to delivery. Use when the operator asks to run, resume, continue or execute a plan, work loop, work graph or tracker ("run the graph", "resume the work loop", "continue the remediation loop", "execute the plan", "resume the work in docs/work/<program>/graph.md").
 ---
 
 # Execute Work
 
-> ## Rules need the operator's approval
->
-> Add no rule the operator has not approved. A rule is anything that can refuse, block, gate, count, budget, ration or slow down work: a gate, check, hook, threshold, budget, ledger or authorization scheme, wherever it is written.
->
-> - A citation is who approved the rule and when, or the project file or spec it comes from. A file citation counts only from the project's instruction files (CLAUDE.md, AGENTS.md, CONTRIBUTING, the documents they name, CI configuration) and from a spec or spec section the operator approved; a file or amendment an agent wrote is never a citation on its own authority.
-> - To propose a rule, give the operator the rule, the failure it prevents with its evidence, what it costs (time, blocked work, maintenance) and what it gains. Write it only after the operator approves it, with its citation.
-> - Every rule in a graph carries its citation. A rule without one is deleted, not debated. Do not write a second rule to work around it.
-> - This skill's own rules are its defaults (§2) and carry no citation.
-> - This notice governs adding a rule. It is never a reason to stop and ask the operator about a design choice: the plan made the decisions, and a choice it left open is the author's call (Open choices).
-
 This skill runs an existing work graph to completion. It does not plan a
-graph and it does not deliver: a request to write a plan follows the
-project's planning workflow, and the finished branch goes to the project's
-delivery workflow (§5.6).
+graph and it does not deliver (§5.6).
 
-A work loop is a **work graph**. Nodes are units of work. Edges are
-dependencies. Every node whose dependencies are all done can run, in
-parallel. Each node runs as a bounded loop: a fixed acceptance check, an
-attempt, then keep or discard. The graph's files are its whole state, so any
-session continues it with one instruction: *"resume the work in
-`<graph path>`"*.
+Read `../work-graph/references/process-common.md` one time in the session.
+It is cited below as "common §n" and holds the rules that this skill does
+not repeat: the rules notice, precedence, who owns what, open choices, the
+repo profile, capabilities, the review loop, the wait rule and the tool.
+The graph format is in
+`../work-graph/references/graph-format.md`, cited as "format §n".
 
-The separation of powers:
-
-- **Specs own acceptance.** What "done" means lives in the spec. The graph
-  points to spec sections and never restates them.
-- **`graph.md` owns order and state.** Which nodes exist, how they depend on
-  each other, what state each is in, which commits closed it.
-- **`nodes/<id>.md` owns the node.** Its contract, its plan, and the
-  checkboxes that are the resume state inside the node.
-
-The graph's format is normative in
-`../work-graph/references/graph-format.md`, cited below as "format §n".
-
-## Who owns what
-
-- **The operator defines the terms.** What the operator said, in this
-  conversation or in a project file, is decided within the topic it was
-  said about. Do not ask it again, do
-  not ask the operator to confirm it, and do not redefine it. "Done" means
-  what the operator or the project says it means. Without such a
-  definition, done is: the work branch is committed, pushed, and in a pull
-  request that can merge, with its checks green and no conflict.
-- **The author owns the work.** The author is the session that holds the
-  conversation. When a subagent writes the text, its brief holds every
-  decision, and the session that wrote the brief is still the author. A
-  defect in the work is the author's failure. A review measures the
-  author; it does not move the responsibility, and it is not run again in
-  place of the author's own checks.
-- **Mechanics are the author's.** Structure, order, internal names, how to
-  test, and how to fix a finding are never questions for the operator.
-- **Execution asks the operator nothing.** Planning exists so that
-  execution never asks: the plan made the decisions, and each premise and
-  live-check outcome has its fallback in the node's contract. A run that
-  stops to ask the operator a question is a failed run.
-- **No stop loses work.** Commit and push each artifact when it is first
-  written and after each change, so that the session can end at any moment
-  without loss.
-- **No stop hands the work back.** Do not end a step by telling the
-  operator what to type to get the next step. Do the steps the request
-  includes, and stop at done.
-
-### Open choices
-
-A choice that the graph, the specs, the project and the operator's words
-leave open is the author's call. Take the recommended option: the one that
-best meets the spec with the least to reverse. Record it in the graph's Log
-as the author's call, with its reason, and in the spec's change log when it
-changes a spec (§5.4). Then continue. Do not wait for an answer, and do not
-end the session to get one.
-
-The operator is asked only for these:
-
-1. **Delivery.** The pull request is reported to the operator, and a merge
-   happens only when the operator asks for it (§5.6).
-2. **Outside the work branch.** A destructive or irreversible action outside
-   the work branch and its checkouts: for example a push to the default
-   branch, a force push, or the deletion of a branch, data or a resource
-   that the work did not create.
-
-Neither of these stops other work: the run continues every step that does
-not need the answer.
-
-An action the session cannot do (for example, hardware or access it does
-not have) is not a question either. Apply the fallback that the node's
-contract fixes for it (format §4), mark the check not run in the report
-(§6) with its reason, and continue. When the contract fixes no fallback,
-choose one as above.
-
-A live check (a check against a real service, device or account) is run by
-the executor, like every other check. It is never handed to the operator to
-run. Each outcome of a premise or a live check takes the fallback that the
-contract fixes; an outcome the contract does not cover is an open choice.
+Execution asks the operator nothing. An open choice is the controller's
+call, and what needs the operator's word goes to `need` (common §4). The
+graph's files are its whole state, so any session continues it with one
+instruction: *"resume the work in `<graph path>`"*.
 
 ## 1. Entry
 
@@ -109,210 +30,148 @@ To find the graph: an explicit path wins. Else a named program maps to
 `docs/work/<program>/graph.md`. Else look for `graph.md` under `docs/work/`
 and for `*-work-loop.md` anywhere in the repo. One match is the graph.
 Several matches: run the one that has open nodes and the newest Log entry,
-and name the others in the report (§6). No match: there is nothing to
-run; say so, and planning follows the project's planning workflow.
+and name the others in the report (§6). No match: there is nothing to run;
+say so, and planning follows the project's planning workflow.
 
 A tracker in the older format (`*-work-loop.md`) is resumed by its own resume
 protocol, unchanged. Do not convert it.
 
 ## 2. Adapt to the operator's workflow
 
-This skill's procedures are defaults. Precedence: an operator instruction,
-then a workflow the graph header records (**Workflows:**) or the project
-declares, then this skill's defaults. A workflow applies only when it is
-written down or the operator states it. If an adopted workflow conflicts
-with a default in this skill, the higher one in this order applies. Record
-it in the header with its citation.
+Precedence is in common §2. For a graph, layer 3 is its "Operator decisions"
+block and its **Workflows:** line (format §2). The repo profile (common §6)
+gives the risk list, the keep-check and the floor.
 
-An operator instruction or authorization has the scope of the topic under
-discussion when it was given. Approval is an explicit answer to the
-question asked.
-
-## 3. Plan a node (`TODO` → `PLANNED`)
+## 3. What the implementer works from
 
 ### 3.1 Check the premise
 
-Read the node's spec section. Verify its premises against the live code: the
-node's dependencies have landed since the graph was created, and the plan is
-written against what they actually produced. Never trust earlier summaries,
-plans or commit messages. If a premise has drifted, rewrite the spec section
-to match (§5.4), then plan; or set `DROPPED(<evidence>)` if the premise is
-gone.
+The implementer reads the node's spec section and verifies its premises
+against the live code: the node's dependencies have landed since the graph
+was created. Never trust earlier summaries or commit messages. When the
+contract's **Premises:** line (format §4) fixes the action for the outcome
+found, take that action and record the outcome with `log`. An outcome the
+contract does not cover is an open choice (common §4). When the premise is
+gone, `block` the node with the evidence; the controller re-plans or drops
+it (§5.1 step 7). A premise that fails is never a question for the operator.
 
-When the contract's **Premises:** line (format §4) fixes the action for the
-outcome found, take that action and record the outcome in the Log. An
-outcome that the contract does not cover is an open choice (Open choices).
-A premise that fails is never a question for the operator.
+### 3.2 A standard node has no plan document
 
-A spec claim about external tool behaviour must have committed evidence (a
-probe or a fixture) before the plan is written.
+The contract, its seams and its Acceptance are the whole handoff
+(`brief <id> --kind implement`). The implementer plans its own work. No
+plan is written to the node file, no planner is dispatched, and the node
+does not pass through `PLANNED`.
 
-### 3.2 Write the plan
+The implementer works test-first: write the failing test at the seam, run
+it and see it fail, implement, run it and see it pass, commit. It keeps the
+failing output and the passing output as evidence. A stub, a "TBD" and a
+fake implementation are defects.
 
-Append the plan under `## Plan` in the node file. Write for an implementer
-who has not seen the codebase or the spec and who writes idiomatic code once
-the interface and the test are exact. The aim is a plan the implementer
-completes without returning to the planner. When a subagent writes the
-plan, its brief holds every decision the controller has made, as a list the
-planner confirms item by item.
+### 3.3 A risk-path node has a written plan
 
-- **Steps.** Each step is one action with a checkable result: write the
-  failing test; run it and see it fail; implement; run it and see it pass;
-  commit. Each step is a checkbox (`- [ ]`).
-- **A test step** gives the test name and its assertions as code, with the
-  spec's exact values.
-- **A code step** gives the exact signature, the file, and the values the
-  spec fixes. It gives a body only for an algorithm that the signature and
-  the tests do not decide.
-- **A verification step** gives the check and the result that means pass.
-- **Interfaces.** Copy the contract's Consumes and Produces into the plan
-  with the exact signatures as they exist in the code now.
-- **No placeholders.** "TBD", "handle edge cases", "add validation", "same as
-  N3", and any name that no node defines are defects.
+The implementer's first commit in the checkout adds a checkbox plan under
+`## Plan` in the node file, before any code. The rules for the plan and its
+author's checks are in `../work-graph/references/node-template.md`. The
+checkboxes are the resume state inside the node. No separate review of the
+plan runs.
 
-### 3.3 Author's checks
+## 4. Node review
 
-Run these checks once, and fix what they find in place:
+A node gets a review agent only when it is on a risk path. The tool sets
+the risk class at `start` from the node's Files and again at `keep` from the
+real diff; the strictest match wins. A node off the risk list has no node
+review: its Acceptance, the keep-check and the completion review (§5.6)
+cover it.
 
-1. **Spec coverage.** Every requirement in the spec section maps to a step.
-2. **Step scan.** Every step lets the implementer write exactly one
-   reasonable thing, and no step carries a body that the signature and the
-   tests already decide.
-3. **Interface match.** Names and signatures match the contracts of the
-   nodes this node consumes from and the nodes that consume from it.
-4. **Review focus.** Every review-focus line assigned to this node has its
-   test.
-5. **Proportion.** A plan longer than the code it describes has written the
-   code. Replace bodies with signatures and assertions.
-6. **Live code.** Open every path, symbol and signature the plan cites
-   and confirm each against the code as it is now. Search the code for an
-   existing function that already does what a step builds.
-
-The plan's author owns these checks; no separate review of the plan runs.
-The controller then sets the node `PLANNED` (§5.2 step 1).
-
-## 4. Verification stages
-
-There are two verification stages in execution: a node before it merges
-(§5.2 step 5), and the graph at completion (§5.6).
-Each stage has three steps:
-
-1. **Adversarial review.** The operator's or the project's declared reviewer
-   if there is one; otherwise a fresh reviewer that has not seen this
-   session: a `judgment` reviewer for the graph stage and for a `judgment`
-   node, else `implementation`. Tell it to find defects, not to approve. Give it the
-   artifact, the spec section it answers, the contracts it touches, and the
-   review focus. Give nothing else: no summary, reasoning or concern from
-   this session. It reports each finding with its location, the failure it
-   causes, and the evidence. Also tell it:
-   - for a node's diff and for the whole branch: probe at least every entry
-     point that reaches the changed code; the state left when a write fails
-     partway; which component owns each piece of state the change touches,
-     and whether every reader agrees with it; hostile, malformed and large
-     input; and the seams with recently merged work.
-
-   A fresh reviewer and the brief above apply to the first review of a
-   stage only. A follow-up round goes to the same reviewer or to a fresh
-   one, with only the finding list, the decisions and the remediation diff.
-   It reports each finding as closed or not closed. It may raise a new
-   finding only in code that the remediation added.
-2. **Triage.** Between review and remediation, the controller does these
-   for each finding:
-   - **Confirm** it: read the code or text it cites, or run a small check.
-     Record a refuted finding with its reason and drop it.
-   - **Rank** it by severity (a wrong result, data loss, security or a
-     broken contract; or only test strength or text) and by blast radius
-     (users, code paths, or tests only).
-   - **Decide.** Fix it now if it blocks, with the cheapest correct fix.
-     Otherwise defer it with a reason, make it a new node (§5.4), or reject
-     it with a reason.
-
-   The agent that remediates does not judge the findings.
-3. **Remediate.** Fix each finding that the controller decided to fix now,
-   in this stage, test first for code. The stage passes when the controller
-   finds no blocking defect open. A reviewer is not required to agree:
-   review is input, and the controller decides.
+A risk-path node's review follows the review loop (common §8) on the node's
+diff, against its contract and its plan: one review by a `judgment`
+reviewer, triage by the controller, one fix pass, one fix check. Pass the
+result to `keep <id> --review "<result>"`. A node that `keep` finds on a
+risk path only at the diff gets its review then, before the next `keep`.
 
 ## 5. Run the graph
 
 ### 5.1 Resume
 
-1. Find the graph (§1).
-2. Read its state (counts per state, the ready set, the schedule, the stuck
-   nodes) and validate it (format §7). Both must pass before any work.
-3. Push the work branch and open its pull request if it has none, in §2
-   precedence. The pull request is where the work is kept; it is not a
-   request to merge before the graph is complete.
+1. Find the graph (§1). Nothing is built before the design approval
+   (define-work step 8). A request from the operator to run or resume this
+   graph, made after the graph was pushed, is that approval.
+2. Run `status` and `check`. Both must pass before any work.
+3. Push the work branch. Open no pull request: deliver-work opens it at
+   delivery (§5.6).
 4. If the session offers `work_begin`, call it with `unit` set to the
    program (the graph's directory name, with no node id), `round` 1, an
    empty `check` and no `files`. If the tool is absent, skip this step.
-5. Remove the checkouts whose node is `DONE` or `DROPPED` (§5.5 step 4).
-6. Start each scheduled node (§5.2). `IN-PROGRESS` nodes continue at the
-   first unchecked step of their plan.
-7. Decide each stuck node: re-plan a `BLOCKED` node (§5.2 step 6); re-edge
-   or drop a node that depends on a `DROPPED` node. Without these decisions
-   the graph never completes.
+5. Read `## Needs operator`. Act on each entry the operator has answered,
+   and record the answer with `log`.
+6. Remove a checkout that a stopped session left for a node that is `DONE`
+   or `DROPPED`.
+7. Decide each stuck node: split or re-plan a `BLOCKED` node (§5.2 step 5);
+   re-edge or drop a node that depends on a `DROPPED` node. Without these
+   decisions the graph never completes.
+8. Start each node that `ready` lists (§5.2). An `IN-PROGRESS` node
+   continues in its checkout, from its commits and, on a risk path, from
+   the first unchecked step of its plan.
 
-Run a node's check alone as one command when resuming it, with at most
-trailing `2>&1`. Do not pipe it (including through `tee` or `cat`) or chain
-it with a write.
+Run a node's check alone as one command, with at most trailing `2>&1`. Do
+not pipe it (including through `tee` or `cat`) or chain it with a write.
 
 ### 5.2 One node
 
-The controller (the main session) is the only writer of `graph.md`. Nodes
-never edit it.
+The tool writes the node's state. Nodes never edit `graph.md`, `history.md`
+or `backlog.md`; `keep` refuses a node branch that does.
 
 If the session offers a tool named `compact`, call `compact` without parameters
 once before starting each row. Use its reply text as the P7 record (`done`).
 If the tool is absent, skip this step.
 
-1. **Plan.** If the node is `TODO`, plan it (§3) in the main checkout. Commit
-   the plan and the state change to `PLANNED` together, on the work branch.
-   Push the work branch.
-2. **Start.** Before creating a checkout, check free disk against
-   `disk-per-node` when the header sets it. Create the node's isolated
-   checkout under the header's checkouts directory, on a branch named
-   `<work-branch>--<id>`. Set the node `IN-PROGRESS` with the checkout in
-   Refs, and commit that on the work branch. From here until it merges,
-   `nodes/<id>.md` is edited only in the node's checkout.
-3. **Attempt.** The implementer works the plan in the checkout, test first,
-   ticking each checkbox and committing as the steps say.
-4. **Measure.** Run the node's Acceptance check alone as one command, with at
-   most trailing `2>&1`; do not pipe it or chain it with a write. Run the
-   verification floor in the checkout. Read the output. The executor runs
-   every check itself, live checks included; a check it cannot run takes
-   the contract's fallback (Open choices).
-5. **Verification stage** (§4) on the node's diff, against its contract and
-   plan.
-6. **Keep or discard.**
-   - Acceptance passes and the stage passes: keep (§5.5).
-   - Otherwise: start a new round on the same branch, driven by the failure
-     output and the findings the controller decided to fix now (§4 step 2).
-     From the second round, set the node's Capability to `judgment`.
-   - After three failed rounds: discard the node's branch and checkout, set
-     `BLOCKED(<diagnosis>)`, and re-plan the node (split it, change its scope
-     or its approach) before any further attempt. When the new plan is
-     committed, set the node `PLANNED`; the round count starts again.
-   - After the keep or discard: if the session offers a tool named
-     `work_verdict`, call it with `unit` and `round` from the node's header
-     (§5.3), `verdict` (`keep`, `discard` or `blocked`) and `findings` (the
-     number of confirmed findings of the node's verification stage). The
-     verdict is `keep` for a kept node, `discard` for a failed round and
-     `blocked` for a node set `BLOCKED`. If the tool is absent, skip this
-     step.
+1. **Start.** Check free disk against `disk-per-node` when the header sets
+   it, then run `start <id>`. `start` requires the Acceptance to be red at
+   the starting commit. When it is green: the behaviour exists already
+   (block the node with the evidence), or the check cannot fail (a plan
+   defect: correct the contract, common §10), or the contract states why
+   the node preserves behaviour (pass that reason as `--green-at-base`).
+   Never pass the flag only to get past the refusal.
+2. **Attempt.** One implementer works in the checkout from
+   `brief <id> --kind implement` (§3), test first. During the node it runs
+   the scoped checks (common §6), not the full floor. It changes no
+   dependency and no lockfile unless the contract names it. From here until
+   the keep, `nodes/<id>.md` is edited only in the node's checkout.
+3. **Measure.** Run the node's Acceptance alone and read the output. The
+   executor runs every check itself, live checks included; a check it
+   cannot run takes the contract's fallback (common §4). The implementer
+   reports its status, its commits, the Acceptance output, the red and
+   green evidence, and each defect it found.
+4. **Review** only on a risk path (§4).
+5. **Keep** (§5.5). A failed keep counts one attempt. The next attempt runs
+   on the same branch, from the failure output and the findings decided as
+   fix now, with the `judgment` capability. One failure gets at most 3
+   attempts: on the third, the tool sets `BLOCKED` and keeps the commits and
+   the branch. Nothing is discarded. The controller records what was tried
+   with `log`, then splits the node or re-plans it (its scope or its
+   approach) on the kept commits (common §10).
+
+   After each run of `keep`: if the session offers a tool named
+   `work_verdict`, call it with `unit` and `round` from the node's header
+   (§5.3), `verdict` (`keep`, `discard` or `blocked`) and `findings` (the
+   number of confirmed findings of the node's review; 0 for a node that has
+   no review). The verdict is `keep` for a kept node, `discard` for a failed
+   attempt (its commits stay on the branch) and `blocked` for a node set
+   `BLOCKED`. If the tool is absent, skip this step.
 
 ### 5.3 Implementers, reviewers and capabilities
 
 When the session can delegate, each running node gets one fresh implementer
-in its checkout, and its verification stage gets one fresh reviewer for its
-first review; a follow-up round follows §4 step 1. Each handoff carries the
-node file, the graph header, the contracts the node touches, and an output
-contract: status, commits, the Acceptance output, and any finding.
-Otherwise the controller runs the nodes itself, one at a time.
+in its checkout for each attempt. A standard node gets no planner, no
+reviewer and no bookkeeping agent. A risk-path node also gets one reviewer
+and, when there was a fix pass, one fix check. Each handoff is the tool's
+brief. Each background agent has a progress deadline (common §9). When the
+session cannot delegate, the controller runs the nodes itself, one at a
+time.
 
-Every node handoff to an implementer, a planner or a reviewer begins with these
-four lines, in this order and spelling. Write them even when no tool reads
-them.
+Every node handoff to an implementer or a reviewer begins with these four
+lines, in this order and spelling, before the tool's brief. Write them even
+when no tool reads them.
 
 ```
 Unit: <program>:<node id>[:<part>]
@@ -322,13 +181,13 @@ Files: <comma-separated repository-relative paths the node may change; a path en
 ```
 
 - `program` is the graph's directory name (`docs/work/<program>/`); `node
-  id` is the ledger's id; `part` is optional: `review` for the node's
-  verification-stage reviewer, `plan` for a planning handoff. Each segment
-  matches `[A-Za-z0-9][A-Za-z0-9._-]*`, at most 48 characters. A handoff for
-  the whole graph (the graph-level verification stage, §5.6) writes `graph`
-  in place of the node id.
-- `Round` is the node's current round: 1 on the first attempt; §5.2 step 6
-  increments it.
+  id` is the ledger's id; `part` is optional: `review` for a reviewer's
+  handoff (the review and its follow-up). Each segment matches
+  `[A-Za-z0-9][A-Za-z0-9._-]*`, at most 48 characters. A handoff for the
+  whole graph (the completion review, §5.6) writes `graph` in place of the
+  node id.
+- `Round` is the number of the node's attempt: 1 on the first attempt; each
+  failed keep (§5.2 step 5) increments it.
 - `Check` is one command as the implementer types it, with no `&&`, `||`,
   `;` or pipe in it. The node's Acceptance line stays as it is; the header
   gives its command form. Run a node's check alone as one command, with at
@@ -337,11 +196,10 @@ Files: <comma-separated repository-relative paths the node may change; a path en
   only for `BIONIC_*`, `RUST_*`, `CARGO_*`, `CI`, `NO_COLOR`, `CLICOLOR*`, and
   `TERM`; optional leading `cd <dir> &&`; the check; optional trailing
   `2>&1`; and optional trailing `; echo "exit=$?"`. A pipe anywhere is no match.
-- `Files` is the plan's exact paths for the node plus
+- `Files` is the contract's Files plus
   `docs/work/<program>/nodes/<id>.md`, never `graph.md`.
 - A reviewer's handoff has part `review`, an empty `Check:` and an empty
-  `Files:`. A planning handoff has part `plan`, an empty `Check:`, and the
-  node file in `Files:`.
+  `Files:`.
 - Graph edits and archive operations are controller chores. They never use a node `Unit:`.
   If a controller chore needs a unit header, use `Unit: <program>` as in §5.1
   step 4; otherwise omit the header.
@@ -351,55 +209,31 @@ After the header, each handoff instructs:
 `unit`, `round`, `check` and `files` from the header above. If the tool is
 absent, skip this step."
 
-A node's Capability was chosen at creation. A node this skill creates (§5.4)
-or re-plans gets its Capability by the same criteria: the work's complexity,
-nuance and technicality.
-
-| Capability | Work |
-|---|---|
-| `lookup` | Read-only work: find files, trace code, summarize, classify, extract; run a check and report its output. Changes no file. |
-| `mechanical` | Small edits the plan fully decides: copying, renaming, fixtures, docs that restate code. |
-| `implementation` | Ordinary implementation from a complete plan; node reviews. |
-| `judgment` | Design choices the plan leaves to the implementer; core or shared code; concurrency, security or data-loss risk; interfaces between nodes; a node in its second or later round; planning a node whose spec is ambiguous; the graph-level verification stages. |
-
-A node that edits files is never `lookup`.
-
-A capability names the class of task. A session maps it to the subagent or model it uses for that class of task — `judgment` for demanding or nuanced coding work, `implementation` for normal coding work, `mechanical` and `lookup` for simple work — and never to a newer or frontier model beyond that class. When the session's configuration assigns a model to a role (an implementer, a reviewer, a planner), that assignment wins over the capability.
-
-Choose the subagent by its capability as the session describes it; do not set a model on the call when the session describes subagents.
+A node's Capability was chosen at creation (common §7). A node the
+controller adds or re-plans gets its Capability by the same criteria.
 
 ### 5.4 Found issues
 
-A defect that stops the node's Acceptance check is fixed in the node. Every
-other defect is written into the spec (below) and gets a new node with its
-contract and edges, and the graph is validated again; or the controller
-defers or rejects it with a reason and records the reason in the node file.
-A node under review gets no new scope. Implementers and reviewers report
-defects in their output; the controller decides each one (§4 step 2) and
-writes the new node. Nothing goes to a follow-ups list.
+Implementers and reviewers report defects in their output; the controller
+decides each one (common §8, triage).
 
-Change a spec by rewriting the affected section as final text, never by
-appending an amendment: the implementer reads the section, and two texts that
-disagree mislead it. Keep the section's heading and number, because the graph
-points to them. Add one line to the spec's `## Change log` (create it at the
-end if absent): the date, the section, who decided (the operator, or the
-author's call), and the reason. A section an agent rewrote is the author's
-call until the operator approves it, and is never a citation on its own
-authority. The rewrite does not wait for that approval: record it and
-continue.
+- A defect that stops the node's Acceptance is fixed in the node.
+- A blocking defect outside the node becomes a new node, with its contract
+  and its edges. A node the controller adds records its reason and its
+  source in the Log (`log "<id> added: <reason>; source: <finding>"`).
+- A finding that does not block is one line in `backlog.md`. It gets no
+  spec rewrite and no node until graph completion (§5.6 step 1).
+- A node under review gets no new scope. Nothing goes to a follow-ups list.
 
-### 5.5 Keep: merge into the work branch
+A spec changes only by common §11.
 
-1. In the main checkout, on the work branch, merge the node's branch without
-   committing yet.
-2. Run the node's Acceptance check and the verification floor on the merged
-   tree. Nodes that pass alone can fail together; this run shows it. On
-   failure, abandon the merge, and the node returns to §5.2 step 3 as a new
-   round, with the failure output.
-3. On pass: set the node `DONE` with the acceptance result in Refs, archive
-   (§7), and commit the merge, the state change and the archive moves as one
-   commit. Push the work branch.
-4. Remove the node's checkout and its branch.
+### 5.5 Keep
+
+Run `keep <id>`, with `--review "<result>"` on a risk path. Its steps are
+in common §10; by hand, do them in that order. It runs the Acceptance and
+the keep-check on the node branch after the work tip is merged in: nodes
+that pass alone can fail together, and this run shows it. The work branch
+moves only by fast-forward, and each keep is one commit.
 
 No step changes version-control configuration from a node's checkout:
 linked checkouts share the main checkout's configuration, and a change made
@@ -409,47 +243,92 @@ from one breaks the main checkout.
 
 When every node is `DONE` or `DROPPED`:
 
-1. Run the verification stage (§4) over the whole branch, from where it left
-   the default branch to its head, with a `judgment` reviewer and the
-   header's review focus. Each finding that the controller decides to fix
-   now (§4 step 2) becomes a node and runs through §5.2.
-2. When the stage passes, deliver the branch in §2 precedence: the
-   operator's instruction; else the project's delivery workflow; else bring
-   the work branch's pull request up to date, carrying this stage's result
-   and the head it reviewed, and make it mergeable: checks green, no
-   conflict. Fix a failed check yourself. A defect found in delivery
-   becomes a node, or is deferred or rejected with a reason (§5.4);
-   delivery resumes when each new node is `DONE`. Merge only when the
-   operator asks.
+1. **Backlog.** Read `backlog.md`. Make nodes only for the lines the
+   controller decides to fix now, and run them (§5.2). The other lines stay
+   and go in the report.
+2. **Base and floor.** Merge the remote default branch into the work branch
+   only when the two conflict. Run the full floor on the head.
+3. **Completion review:** the review loop (common §8) over the whole
+   branch, from where it left the default branch to its head, with two
+   `judgment` reviewers on two axes: correctness, and conformance to the
+   spec. The fix pass runs as nodes (§5.2). Then run the floor again and
+   the one follow-up.
+4. **Record the head:** `log "completion review: <sha>"`, with the head the
+   review covered. deliver-work skips its own review when no file outside
+   the graph's directory changed after that commit (`report`: "last
+   reviewed head").
+5. **Deliver** in common §2 precedence: the operator's instruction; else
+   the project's delivery workflow; else deliver-work, which opens the pull
+   request. A defect found in delivery becomes a node, a backlog line or a
+   rejected finding (§5.4). Merge only when the operator asks.
+6. **Retro** (§8), when its trigger is met.
+
+At a milestone the operator names, do steps 2 to 5 on the nodes done so far.
 
 ### 5.7 Branches
 
 An operator instruction about branches, merges or PRs wins. Without one: on
 the default branch, create a work branch before the first commit; on any
-other branch, keep working in it. Never open a PR per node or per row: work
-reaches the default branch only when the operator says so.
+other branch, keep working in it. Push every commit. Never open a PR per
+node or per row, and none at resume: the one pull request opens at
+delivery, and work reaches the default branch only when the operator says
+so. Merge, the discard of the work branch, the deletion of a branch other
+than the work's own node branches, and a force push need the operator's
+authorization (deliver-work step 8).
 
 ## 6. Report
 
-At every stop (a session ending, the graph complete), report:
+At every stop (a session ending, a milestone, the graph complete), the
+report comes from `report`:
 
-- the graph path and the work branch;
+- the graph path, the work branch and its link, and the pull request link
+  and state once delivery has opened it;
 - counts per state, and the nodes closed this session with their commits;
 - each stuck node and the decision the controller made for it;
 - each choice made as the author's call, with its Log entry;
-- the pull request link and the state of its checks;
+- the "Needs operator" list;
+- the backlog lines that stay open;
 - every check that did not run, marked not run with its reason and the
   fallback that was applied.
 
-Every claim cites a result from this session.
+Every claim cites a result from this session (common §9).
 
-## 7. File limits
+## 7. Archive and sync
 
-- `graph.md` holds at most 25 closed rows and 14 days of Log, counted back
-  from the newest entry. Open rows have no cap: every open node stays in
-  `graph.md`.
-- At every node close, move the closed rows beyond the cap and the Log
-  entries beyond the window to `history.md`, verbatim. A second archive pass
-  moves nothing. Ids are never reused. With another ledger (format §6) the
-  ledger keeps the node history: the row-length and closed-row caps do not
-  apply, and archiving moves only old Log entries.
+- **Caps and archive.** `graph.md` holds at most 25 closed rows and 14 days
+  of Log, counted back from the newest entry. `keep` moves the closed rows
+  beyond the cap and the Log entries beyond the window to `history.md`,
+  verbatim. A second archive pass moves nothing. Ids are never reused. With
+  another ledger (format §6) the ledger keeps the node history: the
+  row-length and closed-row caps do not apply, and archiving moves only old
+  Log entries.
+- **Open rows** have no cap: every open node stays in `graph.md`.
+- **Sync.** Do not merge the default branch at node start. Merge it only
+  for a conflict, at graph completion (§5.6 step 2) or in delivery. Never
+  merge another loop's branch.
+
+## 8. Retro
+
+The last step of a graph. Run it only when a metric that the operator set
+a target for missed that target, or the operator corrected the run.
+Otherwise skip it and say so in the report.
+
+- It makes proposals only. It changes no rule, no skill and no memory.
+- An operator correction counts at once. A pattern that an agent observed
+  counts only after two occurrences.
+- Route each proposal by its type:
+
+  | Lesson | Goes to |
+  |---|---|
+  | A mechanical mistake | A check (a script, a hook, a validator rule) |
+  | A review judgment | `REVIEW.md` |
+  | A verification step | The repo's verify skill |
+  | Care of a pull request | The repo's steward skill |
+  | The rest | The repo rule file |
+
+- It also proposes rules to delete: a rule that prevented nothing in this
+  run, or that a check now enforces.
+- Each proposal names the rule, the failure it prevents with its evidence,
+  its cost and its gain (common §1), and is one line in the report. An
+  agent commits a rule file only in a pull request whose purpose is that
+  rule and that the operator asked for.

@@ -519,11 +519,20 @@ class TemplateTests(unittest.TestCase):
     def test_graph_and_node_templates_pass_check(self):
         import re
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            # A repo with one file to cite: a rule cites a file outside the graph
+            # directory, or a quotation with its date (the citation check).
+            repo = Path(tmp)
+            (repo / ".git").mkdir()
+            (repo / "spec.md").write_text("# spec\n", encoding="utf-8")
+            root = repo / "docs" / "work" / "x"
+            root.mkdir(parents=True)
             graph = self.block("graph-template.md")
             optional = ("**Next:**", "**Findings:**", "**Ledger:**", "**Workflows:**", "**Hygiene:**")
             graph = "\n".join(line for line in graph.splitlines() if not line.startswith(optional))
             graph = graph.replace("<YYYY-MM-DD>", "2026-10-21")
+            for slot in ("<spec path>", "<instruction file path>", "<instruction file>"):
+                graph = graph.replace(slot, "spec.md")
+            graph = graph.replace("<rule the operator stated>", '"x"')
             graph = re.sub(r"<[^<>]+>", "x", graph)
             (root / "graph.md").write_text(graph + "\n", encoding="utf-8")
             node = self.block("node-template.md").replace("`<name>` (<id of the node that produces it>)", "—")
