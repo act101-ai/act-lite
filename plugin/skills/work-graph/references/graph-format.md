@@ -74,9 +74,24 @@ The header fixes the boundaries before any work starts.
   line names the node that owns the test and its spec section.
 
 A header rule line (**Workflows:**, **Ledger:**, and each line of Global
-constraints) is valid only with a citation: the path of an existing project file outside the graph's
-directory, or a quotation in double quotes with its date (YYYY-MM-DD).
+constraints) is valid only with a citation: the path of an instruction
+file or of a file that **Authority:** names, or a quotation in double
+quotes with its date (YYYY-MM-DD).
 "Session memory" is never a citation (§7; common §1).
+
+- An instruction file is `CLAUDE.md`, `AGENTS.md`, `REVIEW.md` or
+  `CONTRIBUTING*`, or a file under `.github/`, `.claude/` or `docs/agents/`.
+  It exists, and it is outside the graph's directory.
+- Any other existing file is not a citation. A file inside the graph's own
+  directory is never a citation unless **Authority:** names it.
+- A graph written before this format fails `check` with "rule without a
+  citation". At resume the controller does not stop and does not ask. For
+  each line: when the operator's words are in the Log, the spec, a project
+  instruction file or the conversation, it adds the quotation and its date;
+  when the line cites a spec the operator approved, it names that spec in
+  **Authority:**; otherwise the line is void, and it moves the line into the
+  Log as `voided rule: <text>` and deletes it from the header. Then it runs
+  `check` again and continues (common §1).
 
 **Needs operator** (`## Needs operator`) is not part of the header. It is
 the list of what waits for the operator's word, one entry for each item.
@@ -90,7 +105,7 @@ reads the list, and each report shows it.
 ```
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| N1 | Parse config file | — | DONE | implementation | a1b2c3d; acceptance 12/12 |
+| N1 | Parse config file | — | DONE | implementation | a1b2c3d; acceptance pass 12 tests |
 | N2 | Validate config | N1 | IN-PROGRESS | implementation | wt .worktrees/cfg/N2; risk=no; attempts=0 |
 | N3 | Config defaults | N1 | TODO | mechanical | — |
 ```
@@ -99,7 +114,9 @@ reads the list, and each report shows it.
   digits (`N3`, `HUD-12`).
 - States: `TODO` → `IN-PROGRESS` → `DONE`, or `BLOCKED(reason)`, or
   `DROPPED(evidence)`. The tool sets them: `start` sets `IN-PROGRESS`,
-  `keep` sets `DONE`, and `block` or a third failed attempt sets `BLOCKED`.
+  `keep` sets `DONE`, `block` or a third failed attempt sets `BLOCKED`, and
+  `reopen` sets a `BLOCKED` node `IN-PROGRESS` again after a re-plan. Each
+  of these commits is pushed (common §10).
   `PLANNED` loads from a graph of an earlier version and is treated as
   `TODO`; no step sets it now.
 - A row is at most 600 characters; a Log entry at most 300. Detail goes in

@@ -6,8 +6,9 @@ these commands here. Standard library only. Git through subprocess. This file
 is the same in every repo that ships the skill.
 
     work_graph.py start  <graph.md> <id> [--green-at-base "<reason>"]
-    work_graph.py keep   <graph.md> <id> [--review "<one-line result>"] [--no-push]
+    work_graph.py keep   <graph.md> <id> [--review "<one-line result>"]
     work_graph.py block  <graph.md> <id> --reason "<text>"
+    work_graph.py reopen <graph.md> <id> --reason "<text>"
     work_graph.py log    <graph.md> "<entry>"
     work_graph.py need   <graph.md> "<text>"
     work_graph.py brief  <graph.md> <id> --kind implement|review|followup
@@ -22,7 +23,15 @@ A node runs in its own git worktree, `<worktrees of the Run line>/<id>`, on
 the branch `<work branch>--<id>`. A node branch never changes graph.md,
 history.md or backlog.md: those change only on the work branch, in commits
 this tool makes. There is no discard: a failed attempt is counted, and the
-third one sets the node BLOCKED with its branch and checkout kept.
+third one sets the node BLOCKED with its branch and checkout kept; reopen
+sets it IN-PROGRESS again on that branch after a re-plan.
+
+start and keep refuse when the work branch is the default branch of the
+repository. Each command that commits (start, keep, block, reopen, log, need)
+pushes the work branch after its commit, to the upstream of the branch, else
+to origin; --no-push turns that off. A push that fails is reported as
+`push: FAILED <reason>` and is never an error exit and never an attempt. No
+command pushes to the default branch.
 
 The repo profile is optional; an absent file turns its feature off:
 
@@ -86,6 +95,12 @@ STATES = ("TODO", "PLANNED", "IN-PROGRESS", "BLOCKED", "DONE", "DROPPED")
 PR_FIELDS = "number,url,state,isDraft,mergeable,mergeStateStatus,statusCheckRollup"
 
 ITEM_RE = re.compile(r"^(?:[-*]|\d+\.)\s+(.*)$")
+INSTRUCTION_NAMES = ("CLAUDE.md", "AGENTS.md", "REVIEW.md")
+INSTRUCTION_PREFIX = "CONTRIBUTING"
+INSTRUCTION_DIRS = (".github/", ".claude/", "docs/agents/")
+DEFAULT_NAMES = ("main", "master")
+GITHUB_RE = re.compile(r"^(?:https?://(?:[^@/]+@)?github\.com/|(?:ssh://)?git@github\.com[:/])"
+                       r"([^/\s]+)/([^/\s]+?)(?:\.git)?/?$")
 QUOTE_RE = re.compile(r'"[^"]+"|“[^”]+”')
 DATED_RE = re.compile(r"(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)")
 PROFILE_RE = re.compile(r"^\s*[-*]\s+\*\*([A-Za-z-]+):\*\*\s+(`+)(.+?)\2\s*$")
@@ -100,6 +115,21 @@ REVIEW_RULES = (
     "- Start no agent.",
     "- Run no mutation test unless the contract asks for one.",
 )
+PLAN_RULE = "- Risk node: write the checkbox plan under `## Plan` in the node file first."
+IMPLEMENT_RULES = (
+    "- Check the contract's Premises against the live code first.",
+    "- Work test-first. Report the red output, then the green output.",
+    "- No stubs, no TODOs, no fake implementations.",
+    "- Do not edit graph.md, history.md or backlog.md.",
+    "- Change no dependency and no lockfile unless the contract names it.",
+    "- Start no agent.",
+)
+IMPLEMENT_REPORT = (
+    "- status",
+    "- commits",
+    "- the Acceptance output",
+    "- each finding with its file and line",
+)
 FOLLOWUP_RULES = (
     "- Report each finding as closed or not closed.",
     "- A new finding is valid only in code the remediation added.",
@@ -108,20 +138,23 @@ FOLLOWUP_RULES = (
 
 USAGE = """\
 run commands (work_graph_run.py; each checks the graph first, takes --dry-run,
-and has its own --help):
+and has its own --help; each one that commits pushes the work branch after
+its commit unless --no-push is given, and a failed push is not an error):
   start  <graph.md> <id> [--green-at-base "<reason>"]
                          open a ready node: checkout, branch, risk class, red check
-  keep   <graph.md> <id> [--review "<one-line result>"] [--no-push]
+  keep   <graph.md> <id> [--review "<one-line result>"]
                          grade the merged tree and land the node, or count a failed attempt
   block  <graph.md> <id> --reason "<text>"
                          set the node BLOCKED; its branch and checkout stay
+  reopen <graph.md> <id> --reason "<text>"
+                         after a re-plan: a BLOCKED node is IN-PROGRESS again on its kept branch
   log    <graph.md> "<entry>"
                          append a dated Log entry
   need   <graph.md> "<text>"
                          append an entry under `## Needs operator`
   brief  <graph.md> <id> --kind implement|review|followup [--since <sha>] [--findings <file>]
                          print a subagent brief made of pointers
-  report <graph.md>      states, closed and blocked nodes, operator entries, branch and pull request
+  report <graph.md>      states, closed and blocked nodes, operator entries, backlog, branch and pull request
 """
 
 
@@ -144,10 +177,11 @@ def repo_root(start: Path) -> Path | None:
     return None
 
 
-def header_rules(lines: list[str]) -> list[tuple[str, str]]:
+def header_rules(lines: list[str], labels: tuple[str, ...] = CITED_SETTINGS) -> list[tuple[str, str]]:
     """(label, text) of each header line that states a rule: the Workflows,
-    Hygiene, Findings and Ledger settings, each with its continuation lines.
-    A setting whose value is empty or — states no rule."""
+    Hygiene, Findings and Ledger settings (or the settings `labels` names),
+    each with its continuation lines. A setting whose value is empty or —
+    states no rule."""
     out: list[tuple[str, list[str]]] = []
     open_item = False
     for raw in lines:
@@ -156,7 +190,7 @@ def header_rules(lines: list[str]) -> list[tuple[str, str]]:
             break
         match = wg.SETTING_RE.match(line)
         if match:
-            open_item = match.group(1) in CITED_SETTINGS
+            open_item = match.group(1) in labels
             if open_item:
                 out.append((match.group(1), [match.group(2).strip()]))
         elif not line.strip() or line.startswith(("#", "<!--")):
@@ -188,14 +222,14 @@ def section_items(lines: list[str], section: str) -> list[str]:
     return [" ".join(parts) for parts in out]
 
 
-def cites_file(text: str, graph) -> bool:
-    """True when `text` names a file that exists in the repo and is not under
-    the graph's own directory. A path is read from the repo root, or from the
-    graph's directory."""
+def named_files(text: str, graph) -> list[Path]:
+    """The files of the repo that `text` names and that exist. A path is read
+    from the repo root, or from the graph's directory."""
     own = graph.root.resolve()
     root = repo_root(own)
+    out: list[Path] = []
     if root is None:
-        return False
+        return out
     for token in re.split(r"[\s`]+", text):
         token = token.strip("()[]{}<>,;:'\"“”").rstrip(".")
         token = re.sub(r"(?::\d+(?:-\d+)?|#[^/]*)$", "", token)
@@ -207,8 +241,34 @@ def cites_file(text: str, graph) -> bool:
                 found = path.is_file()
             except (OSError, ValueError):
                 continue
-            if found and path.is_relative_to(root) and not path.is_relative_to(own):
-                return True
+            if found and path.is_relative_to(root) and path not in out:
+                out.append(path)
+    return out
+
+
+def instruction_file(path: str) -> bool:
+    """True when `path` (from the repo root, `/` separators) is an instruction
+    file of the project: CLAUDE.md, AGENTS.md, REVIEW.md or CONTRIBUTING* in
+    any directory, or a file under .github/, .claude/ or docs/agents/."""
+    name = path.rsplit("/", 1)[-1]
+    return name in INSTRUCTION_NAMES or name.startswith(INSTRUCTION_PREFIX) or path.startswith(INSTRUCTION_DIRS)
+
+
+def cites_file(text: str, graph) -> bool:
+    """True when `text` names a file that counts as a citation: a file that the
+    header's Authority line names, or an instruction file of the project
+    outside the graph's own directory. Any other file is not a citation."""
+    own = graph.root.resolve()
+    root = repo_root(own)
+    if root is None:
+        return False
+    lines = graph.docs.get(wg.GRAPH, [])
+    authority = [path for _, value in header_rules(lines, ("Authority",)) for path in named_files(value, graph)]
+    for path in named_files(text, graph):
+        if path in authority:
+            return True
+        if not path.is_relative_to(own) and instruction_file(path.relative_to(root).as_posix()):
+            return True
     return False
 
 
@@ -218,10 +278,11 @@ def short(text: str, limit: int = 80) -> str:
 
 
 def citation_defects(graph) -> list[str]:
-    """One line per header rule without a citation. A citation is a path to a
-    file that exists in the repo outside the graph's directory, or a quotation
-    in double quotes together with a YYYY-MM-DD date. Session memory is never
-    a citation. Each `## Operator decisions` entry has a date and a quotation."""
+    """One line per header rule without a citation. A citation is the path of
+    an instruction file of the project or of a file that the Authority line
+    names (see cites_file), or a quotation in double quotes together with a
+    YYYY-MM-DD date. Session memory is never a citation. Each
+    `## Operator decisions` entry has a date and a quotation."""
     lines = graph.docs.get(wg.GRAPH, [])
     rules = header_rules(lines) + [(CONSTRAINTS, text) for text in section_items(lines, CONSTRAINTS)]
     out = []
@@ -229,8 +290,10 @@ def citation_defects(graph) -> list[str]:
         if "session memory" in text.lower():
             out.append(f"{label}: session memory is not a citation: {short(text)}")
         elif not (cites_file(text, graph) or (QUOTE_RE.search(text) and DATED_RE.search(text))):
-            out.append(f"{label}: rule without a citation: {short(text)} — cite a file of the repo outside "
-                       "the graph directory, or a quotation in double quotes with its YYYY-MM-DD date")
+            out.append(f"{label}: rule without a citation: {short(text)} — cite an instruction file of the "
+                       "project (CLAUDE.md, AGENTS.md, REVIEW.md, CONTRIBUTING*, a file under .github/, .claude/ "
+                       "or docs/agents/), a file that the Authority line names, or a quotation in double quotes "
+                       "with its YYYY-MM-DD date")
     for text in section_items(lines, DECISIONS):
         if not (QUOTE_RE.search(text) and DATED_RE.search(text)):
             out.append(f"{DECISIONS}: entry without a date and a quotation: {short(text)}")
@@ -259,6 +322,12 @@ def git_out(cwd: Path, *args: str) -> str:
 
 def git_ok(cwd: Path, *args: str) -> bool:
     return git(cwd, *args, check=False).returncode == 0
+
+
+def why(done: subprocess.CompletedProcess) -> str:
+    """The last output line of a git command that failed."""
+    detail = (done.stderr.strip() or done.stdout.strip()).splitlines()
+    return detail[-1].strip() if detail else f"exit {done.returncode}"
 
 
 @dataclass
@@ -312,6 +381,20 @@ def default_ref(top: Path) -> str | None:
         if git_ok(top, "rev-parse", "--verify", "--quiet", f"refs/remotes/{name}"):
             return name
     return None
+
+
+def default_branches(top: Path) -> tuple[str, ...]:
+    """The name of the default branch of the repository: the branch that
+    origin/HEAD names. When origin/HEAD does not resolve, `main` and `master`."""
+    head = git(top, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD", check=False)
+    name = head.stdout.strip().removeprefix("origin/") if head.returncode == 0 else ""
+    return (name,) if name else DEFAULT_NAMES
+
+
+def refuse_default_branch(ctx: Context) -> None:
+    """start and keep run on a work branch, never on the default branch."""
+    if ctx.work in default_branches(ctx.top):
+        raise Refusal(f"{ctx.work} is the default branch of the repository; create a work branch first")
 
 
 def risk_globs(top: Path) -> list[str]:
@@ -510,6 +593,7 @@ def planned(actions: list[str]) -> int:
 
 def cmd_start(ctx: Context, args) -> int:
     graph, node_id = ctx.graph, args.id
+    refuse_default_branch(ctx)
     row = find_row(graph, node_id)
     ready = wg.ready_set(graph)
     if node_id not in ready:
@@ -544,6 +628,7 @@ def cmd_start(ctx: Context, args) -> int:
             + (", or 0 executed tests" if "test-count" in prof else "") + ") unless --green-at-base is given",
             f"set {node_id} IN-PROGRESS with Refs `{refs}`",
             f"commit {ctx.rel(wg.GRAPH)} on {ctx.work}: work({node_id}): start",
+            push_plan(ctx, args.no_push),
         ])
     original = graph.path.read_bytes()
     git(ctx.top, "worktree", "add", "-q", "-b", branch, str(wt), ctx.work)
@@ -569,6 +654,7 @@ def cmd_start(ctx: Context, args) -> int:
         raise
     # The node checkout starts at the start commit: it reads its own row as IN-PROGRESS.
     git(wt, "merge", "-q", "--ff-only", ctx.work, check=False)
+    pushed = push(ctx, args.no_push)
     print(f"node: {node_id}")
     print(f"branch: {branch}")
     print(f"worktree: {wt_ref}")
@@ -580,12 +666,14 @@ def cmd_start(ctx: Context, args) -> int:
     if count is not None:
         print(f"tests: {count}")
     print(f"commit: {commit}")
+    print(f"push: {pushed}")
     return 0
 
 
-def fail_attempt(ctx: Context, node_id: str, failure: str, output: str = "") -> int:
-    """Count a failed attempt in Refs and commit it. The third one sets the node
-    BLOCKED, with a Log entry; the branch and the checkout stay."""
+def fail_attempt(ctx: Context, node_id: str, failure: str, output: str = "", no_push: bool = False) -> int:
+    """Count a failed attempt in Refs, commit it and push the work branch. The
+    third one sets the node BLOCKED, with a Log entry; the branch and the
+    checkout stay."""
     ctx.graph = graph = wg.load(ctx.graph.path)
     row = find_row(graph, node_id)
     found = ATTEMPTS_RE.search(row.refs)
@@ -602,36 +690,91 @@ def fail_attempt(ctx: Context, node_id: str, failure: str, output: str = "") -> 
             f"checkout {match.group(1).strip() if match else '?'} kept; split or re-plan", fit=True))
     lines[row.index] = row_line(lines[row.index], state, refs)
     save(ctx, lines, f"work({node_id}): attempt {count} failed")
+    pushed = push(ctx, no_push)
     if output:
         tail(output)
     print(f"{node_id}: attempt {count} failed: {failure}")
     if blocked:
-        print(f"{node_id}: {state}; the branch and the checkout are kept; split the node or re-plan it")
-        return 3
-    return 1
+        print(f"{node_id}: {state}; the branch and the checkout are kept; split the node or re-plan it, "
+              "then run reopen")
+    print(f"push: {pushed}")
+    return 3 if blocked else 1
 
 
-def push(ctx: Context, skip: bool) -> tuple[str, bool]:
-    """Push the work branch to its upstream, else to origin. (the result line, ok)"""
-    if skip:
-        return "skipped (--no-push)", True
+def push_target(ctx: Context) -> tuple[str, str] | None:
+    """(remote, branch) the work branch is pushed to: its upstream, else the
+    branch of the same name on origin. None without an upstream and an origin."""
     remote = git(ctx.top, "config", "--get", f"branch.{ctx.work}.remote", check=False).stdout.strip()
     merge = git(ctx.top, "config", "--get", f"branch.{ctx.work}.merge", check=False).stdout.strip()
     if remote and remote != "." and merge:
-        target = merge.removeprefix("refs/heads/")
-    elif git_ok(ctx.top, "remote", "get-url", "origin"):
-        remote, target = "origin", ctx.work
-    else:
-        return "skipped (no upstream and no remote origin)", True
+        return remote, merge.removeprefix("refs/heads/")
+    if git_ok(ctx.top, "remote", "get-url", "origin"):
+        return "origin", ctx.work
+    return None
+
+
+def push(ctx: Context, skip: bool) -> str:
+    """Push the work branch and return the result line. A push that fails or is
+    rejected is a `FAILED <reason>` line, never an error: the commit is made,
+    and a later push carries it. No command pushes to the default branch."""
+    if skip:
+        return "skipped (--no-push)"
+    found = push_target(ctx)
+    if found is None:
+        return "skipped (no upstream and no remote origin)"
+    remote, target = found
+    defaults = default_branches(ctx.top)
+    for name in (target, ctx.work):
+        if name in defaults:
+            return f"skipped ({name} is the default branch; no command pushes to it)"
     done = git(ctx.top, "push", "-q", remote, f"{ctx.work}:refs/heads/{target}", check=False)
     if done.returncode != 0:
-        detail = done.stderr.strip().splitlines()
-        return f"FAILED to {remote} {target}: {detail[-1] if detail else 'exit ' + str(done.returncode)}", False
-    return f"{remote} {target}", True
+        return f"FAILED to {remote} {target}: {why(done)}"
+    return f"{remote} {target}"
+
+
+def push_plan(ctx: Context, skip: bool) -> str:
+    """The push, as a --dry-run action line."""
+    return "skip the push (--no-push)" if skip else f"push {ctx.work} to its upstream, else to origin"
+
+
+def graph_files(ctx: Context) -> dict[Path, bytes]:
+    """The content of each graph file on disk: graph.md, history.md, backlog.md
+    and the findings evidence."""
+    base = ctx.top / ctx.dir
+    paths = [base / name for name in GRAPH_FILES]
+    if (base / "findings").is_dir():
+        paths += sorted((base / "findings").rglob("*"))
+    return {path: path.read_bytes() for path in paths if path.is_file()}
+
+
+def undo_keep(ctx: Context, sha: str, files: dict[Path, bytes]) -> str | None:
+    """Put back the state before keep moved the work branch: unstage the graph
+    files, move the work branch back to `sha`, and write the graph files as
+    they were. The node branch holds every commit: nothing is lost. Returns
+    None, or why the work branch did not move back."""
+    prefix = "" if ctx.dir == "." else ctx.dir + "/"
+    staged = [name for name in git(ctx.top, "diff", "--cached", "--name-only", "--", ctx.dir, check=False)
+              .stdout.splitlines()
+              if name.startswith(prefix) and (name[len(prefix):] in GRAPH_FILES
+                                              or name[len(prefix):].startswith("findings/"))]
+    if staged:
+        git(ctx.top, "reset", "-q", "--", *staged, check=False)
+    # --keep moves the branch and the files the node changed; it leaves the graph files as they are.
+    moved = git(ctx.top, "reset", "-q", "--keep", sha, check=False)
+    for path in graph_files(ctx):
+        if path not in files:
+            path.unlink()
+    for path, content in files.items():
+        if not path.is_file() or path.read_bytes() != content:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+    return None if moved.returncode == 0 else why(moved)
 
 
 def cmd_keep(ctx: Context, args) -> int:
     graph, node_id = ctx.graph, args.id
+    refuse_default_branch(ctx)
     row = find_row(graph, node_id)
     if row.state != "IN-PROGRESS":
         raise Refusal(f"{node_id} is {row.state}, not IN-PROGRESS")
@@ -657,8 +800,8 @@ def cmd_keep(ctx: Context, args) -> int:
     risk = "yes" if hits or "risk=yes" in row.refs else "no"
     review = cell(args.review) if args.review is not None else ""
     if risk == "yes" and not review:
-        why = f"{node_id} changes {', '.join(hits)}" if hits else f"{node_id} has risk=yes from its Files"
-        raise Refusal(f"risk path: one node review is required ({why}); give --review \"<one-line result>\"")
+        cause = f"{node_id} changes {', '.join(hits)}" if hits else f"{node_id} has risk=yes from its Files"
+        raise Refusal(f"risk path: one node review is required ({cause}); give --review \"<one-line result>\"")
     _, command = acceptance_command(graph, node_id)
     prof = profile(ctx.top)
     keep_check = prof.get("keep-check")
@@ -674,48 +817,65 @@ def cmd_keep(ctx: Context, args) -> int:
             *([f"run `{keep_check}` in {wt_ref}; it must exit 0"] if keep_check else []),
             f"git merge --ff-only {branch} on {ctx.work}",
             f"set {node_id} DONE, run the archive pass, commit the graph files: work({node_id}): keep",
-            "skip the push (--no-push)" if args.no_push else f"push {ctx.work} to its upstream, else to origin",
+            push_plan(ctx, args.no_push),
             f"git worktree remove {wt_ref}; git branch -d {branch}",
         ])
 
     merged = git(wt, "merge", "--no-edit", "-q", ctx.work, check=False)
     if merged.returncode != 0:
         if not git_ok(wt, "rev-parse", "--verify", "--quiet", "MERGE_HEAD"):
-            detail = (merged.stderr.strip() or merged.stdout.strip()).splitlines()
-            raise Refusal(f"{node_id}: git merge {ctx.work} failed: {detail[-1] if detail else merged.returncode}")
+            raise Refusal(f"{node_id}: git merge {ctx.work} failed: {why(merged)}")
         conflicts = git_out(wt, "diff", "--name-only", "--diff-filter=U").split()
         git(wt, "merge", "--abort")
-        return fail_attempt(ctx, node_id, f"merge conflict with {ctx.work} in {', '.join(conflicts) or '?'}")
+        return fail_attempt(ctx, node_id, f"merge conflict with {ctx.work} in {', '.join(conflicts) or '?'}",
+                            no_push=args.no_push)
     code, output = run_check(command, wt)
     count = executed_tests(prof, output)
     if code != 0:
-        return fail_attempt(ctx, node_id, f"acceptance exit {code}", output)
+        return fail_attempt(ctx, node_id, f"acceptance exit {code}", output, args.no_push)
     if count == 0:
-        return fail_attempt(ctx, node_id, "acceptance executed 0 tests", output)
+        return fail_attempt(ctx, node_id, "acceptance executed 0 tests", output, args.no_push)
     if keep_check:
         code, output = run_check(keep_check, wt)
         if code != 0:
-            return fail_attempt(ctx, node_id, f"keep-check exit {code}", output)
+            return fail_attempt(ctx, node_id, f"keep-check exit {code}", output, args.no_push)
 
-    git(ctx.top, "merge", "-q", "--ff-only", branch)
-    sha = git_out(ctx.top, "rev-parse", "--short", branch)
-    ctx.graph = graph = wg.load(graph.path)
-    row = find_row(graph, node_id)
-    refs = (f"{sha}; acceptance pass" + (f" {count} tests" if count is not None else "")
-            + (f"; review: {review}" if review else ""))
-    lines = list(graph.docs[wg.GRAPH])
-    lines[row.index] = row_line(lines[row.index], "DONE", refs)
-    wg.write_docs(graph, {wg.GRAPH: lines})
+    # From the fast-forward to the graph commit, keep is one step: a failure puts the state back.
+    before, files = git_out(ctx.top, "rev-parse", ctx.work), graph_files(ctx)
     moves: list[str] = []
+    notes: list[str] = []
     try:
-        moves = wg.archive(wg.load(graph.path))
-    except ValueError as err:
-        print(f"archive: refused ({str(err).splitlines()[0]}); run archive when it is fixed")
-    ctx.graph = wg.load(graph.path)
-    commit = save(ctx, ctx.graph.docs[wg.GRAPH], f"work({node_id}): keep", graph_changes(ctx))
-    pushed, ok = push(ctx, args.no_push)
-    git(ctx.top, "worktree", "remove", "--force", str(wt))
-    git(ctx.top, "branch", "-d", branch)
+        git(ctx.top, "merge", "-q", "--ff-only", branch)
+        sha = git_out(ctx.top, "rev-parse", "--short", branch)
+        ctx.graph = graph = wg.load(graph.path)
+        row = find_row(graph, node_id)
+        refs = (f"{sha}; acceptance pass" + (f" {count} tests" if count is not None else "")
+                + (f"; review: {review}" if review else ""))
+        lines = list(graph.docs[wg.GRAPH])
+        lines[row.index] = row_line(lines[row.index], "DONE", refs)
+        wg.write_docs(graph, {wg.GRAPH: lines})
+        try:
+            moves = wg.archive(wg.load(graph.path))
+        except ValueError as err:
+            notes.append(f"archive: refused ({str(err).splitlines()[0]}); run archive when it is fixed")
+        ctx.graph = wg.load(graph.path)
+        commit = save(ctx, ctx.graph.docs[wg.GRAPH], f"work({node_id}): keep", graph_changes(ctx))
+    except BaseException as err:
+        stuck = undo_keep(ctx, before, files)
+        ctx.graph = wg.load(graph.path)
+        if not isinstance(err, Exception):
+            raise
+        state = (f"the work branch {ctx.work} is back at {before[:12]}" if stuck is None
+                 else f"the work branch {ctx.work} did not move back to {before[:12]} ({stuck})")
+        raise Refusal(f"{node_id}: keep failed after the fast-forward: {err}\n"
+                      f"{node_id}: {state}; the graph files are as they were; the checkout {wt_ref} and the branch "
+                      f"{branch} are kept with every commit; no attempt is counted. Correct the cause and run keep "
+                      "again.") from err
+    for note in notes:
+        print(note)
+    pushed = push(ctx, args.no_push)
+    removal = git(ctx.top, "worktree", "remove", "--force", str(wt), check=False)
+    deletion = git(ctx.top, "branch", "-d", branch, check=False) if removal.returncode == 0 else None
     print(f"node: {node_id}")
     print("state: DONE")
     print(f"commit: {sha}")
@@ -725,8 +885,14 @@ def cmd_keep(ctx: Context, args) -> int:
         print(f"archive: {move}")
     print(f"graph commit: {commit}")
     print(f"push: {pushed}")
-    print(f"removed: {wt_ref}, {branch}")
-    return 0 if ok else 1
+    if removal.returncode != 0:
+        print(f"not removed: {wt_ref} and {branch} ({why(removal)}); the node is DONE; remove them by hand")
+    elif deletion.returncode != 0:
+        print(f"removed: {wt_ref}")
+        print(f"not removed: {branch} ({why(deletion)}); the node is DONE; delete the branch by hand")
+    else:
+        print(f"removed: {wt_ref}, {branch}")
+    return 0
 
 
 def cmd_block(ctx: Context, args) -> int:
@@ -742,11 +908,78 @@ def cmd_block(ctx: Context, args) -> int:
     add_log(lines, log_line(f"{node_id}: BLOCKED: {reason}"))
     if ctx.dry:
         return planned([f"set {node_id} BLOCKED({reason})", f"append the Log entry `{node_id}: BLOCKED: {reason}`",
-                        f"commit {ctx.rel(wg.GRAPH)} on {ctx.work}: work({node_id}): block"])
+                        f"commit {ctx.rel(wg.GRAPH)} on {ctx.work}: work({node_id}): block",
+                        push_plan(ctx, args.no_push)])
     commit = save(ctx, lines, f"work({node_id}): block")
+    pushed = push(ctx, args.no_push)
     print(f"node: {node_id}")
     print(f"state: BLOCKED({reason})")
     print(f"commit: {commit}")
+    print(f"push: {pushed}")
+    return 0
+
+
+def cmd_reopen(ctx: Context, args) -> int:
+    """After a re-plan: a BLOCKED node is IN-PROGRESS again on its kept branch
+    and checkout, with the attempt count at 0. Nothing is deleted."""
+    graph, node_id = ctx.graph, args.id
+    row = find_row(graph, node_id)
+    if not row.state.startswith("BLOCKED("):
+        raise Refusal(f"{node_id} is {row.state.split('(')[0]}, not BLOCKED; reopen is for a BLOCKED node")
+    reason = cell(args.reason)
+    if not reason:
+        raise Refusal("--reason needs a text")
+    branch = ctx.node_branch(node_id)
+    if not git_ok(ctx.top, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"):
+        raise Refusal(f"{node_id}: the branch {branch} does not exist: reopen continues a node on its kept branch")
+    match = WT_RE.search(row.refs)
+    if match:
+        wt_ref = match.group(1).strip()
+    else:
+        setting = graph.run().get("worktrees")
+        if not setting:
+            raise Refusal(f"{node_id}: Refs names no `wt <path>` and Run has no worktrees=<dir> setting")
+        wt_ref = f"{setting.rstrip('/')}/{node_id}"
+    wt = ctx.top / wt_ref
+    present = wt.is_dir()
+    if present:
+        current = git(wt, "branch", "--show-current", check=False).stdout.strip()
+        if current != branch:
+            raise Refusal(f"{node_id}: the checkout {wt_ref} is on {current or 'a detached HEAD'}, not on {branch}")
+    elif wt.exists():
+        raise Refusal(f"{node_id}: {wt_ref} exists and is not a directory")
+    if ATTEMPTS_RE.search(row.refs):
+        refs = ATTEMPTS_RE.sub("attempts=0", row.refs)
+    else:
+        refs = "; ".join(part for part in ("" if row.refs == wg.NONE else row.refs, "attempts=0") if part)
+    if not match:
+        refs = f"wt {wt_ref}; {refs}"
+    lines = list(graph.docs[wg.GRAPH])
+    lines[row.index] = row_line(lines[row.index], "IN-PROGRESS", refs)
+    entry = f"{node_id} re-planned: {reason}"
+    add_log(lines, log_line(entry))
+    if ctx.dry:
+        return planned([
+            *([] if present else [f"git worktree add {wt_ref} {branch}"]),
+            f"set {node_id} IN-PROGRESS with Refs `{refs}`",
+            f"append the Log entry `{entry}`",
+            f"commit {ctx.rel(wg.GRAPH)} on {ctx.work}: work({node_id}): reopen",
+            push_plan(ctx, args.no_push),
+        ])
+    if not present:
+        # A checkout deleted by hand leaves its registration: clear it, then add the checkout again.
+        git(ctx.top, "worktree", "prune", check=False)
+        git(ctx.top, "worktree", "add", "-q", str(wt), branch)
+    commit = save(ctx, lines, f"work({node_id}): reopen")
+    pushed = push(ctx, args.no_push)
+    print(f"node: {node_id}")
+    print("state: IN-PROGRESS")
+    print(f"branch: {branch}")
+    print(f"worktree: {wt_ref}" + ("" if present else f" (recreated from {branch})"))
+    print(f"refs: {refs}")
+    print(f"log: {entry}")
+    print(f"commit: {commit}")
+    print(f"push: {pushed}")
     return 0
 
 
@@ -757,10 +990,13 @@ def cmd_log(ctx: Context, args) -> int:
     lines = list(ctx.graph.docs[wg.GRAPH])
     add_log(lines, row)
     if ctx.dry:
-        return planned([f"append the Log row `{row}`", f"commit {ctx.rel(wg.GRAPH)} on {ctx.work}: work: log"])
+        return planned([f"append the Log row `{row}`", f"commit {ctx.rel(wg.GRAPH)} on {ctx.work}: work: log",
+                        push_plan(ctx, args.no_push)])
     commit = save(ctx, lines, "work: log")
+    pushed = push(ctx, args.no_push)
     print(f"log: {row}")
     print(f"commit: {commit}")
+    print(f"push: {pushed}")
     return 0
 
 
@@ -773,10 +1009,12 @@ def cmd_need(ctx: Context, args) -> int:
     add_need(lines, item)
     if ctx.dry:
         return planned([f"append `{item}` under `## {NEEDS}`",
-                        f"commit {ctx.rel(wg.GRAPH)} on {ctx.work}: work: need"])
+                        f"commit {ctx.rel(wg.GRAPH)} on {ctx.work}: work: need", push_plan(ctx, args.no_push)])
     commit = save(ctx, lines, "work: need")
+    pushed = push(ctx, args.no_push)
     print(f"need: {item[2:]}")
     print(f"commit: {commit}")
+    print(f"push: {pushed}")
     return 0
 
 
@@ -824,6 +1062,17 @@ def cmd_brief(ctx: Context, args) -> int:
     print(f"acceptance: {fields.get('Acceptance', wg.NONE)}")
     if prof.get("keep-check"):
         print(f"keep-check: `{prof['keep-check']}`")
+    if args.kind == "implement":
+        found = re.search(r"risk=(yes|no)", row.refs)
+        risk = found.group(1) if found else (
+            "yes" if risky(wg.files_of(graph, node_id), risk_globs(ctx.top)) else "no")
+        print(f"risk: {risk}")
+        print("rules:")
+        for line in ((PLAN_RULE,) if risk == "yes" else ()) + IMPLEMENT_RULES:
+            print(line)
+        print("report:")
+        for line in IMPLEMENT_REPORT:
+            print(line)
     if args.kind == "review":
         print("rules:")
         for line in REVIEW_RULES:
@@ -874,6 +1123,13 @@ def reviewed_state(ctx: Context) -> str:
             + ("graph files only" if only_graph else "files outside the graph changed") + ")")
 
 
+def branch_link(ctx: Context) -> str | None:
+    """The web address of the work branch when the origin URL is a GitHub URL."""
+    url = git(ctx.top, "remote", "get-url", "origin", check=False)
+    match = GITHUB_RE.match(url.stdout.strip()) if url.returncode == 0 else None
+    return f"https://github.com/{match.group(1)}/{match.group(2)}/tree/{ctx.work}" if match else None
+
+
 def pull_request(ctx: Context) -> tuple[str, str | None]:
     """(the pull request state, a note). Never fails: no gh, no login, no pull
     request and unreadable output all read as no pull request."""
@@ -922,7 +1178,21 @@ def cmd_report(ctx: Context, args) -> int:
             print(f"{label}: {item}")
         if not items:
             print(f"{label}: {wg.NONE}")
+    backlog = wg.read_lines(graph.root / BACKLOG)
+    for line in backlog or []:
+        if line.strip():
+            print(f"backlog: {line.rstrip()}")
+    for label, marks in (("author's call", ("author's call", "author’s call")), ("not run", ("not run",))):
+        entries = [(date, event) for date, event in graph.log if any(mark in event.lower() for mark in marks)]
+        for date, event in entries:
+            print(f"{label}: {date} {event}")
+        if not entries:
+            print(f"{label}: {wg.NONE}")
+    print(f"graph: {ctx.rel(wg.GRAPH)}")
     print(f"work branch: {ctx.work}")
+    link = branch_link(ctx)
+    if link:
+        print(f"branch link: {link}")
     print(f"pushed: {pushed_state(ctx)}")
     print(f"last reviewed head: {reviewed_state(ctx)}")
     floor = profile(ctx.top).get("floor")
@@ -935,8 +1205,8 @@ def cmd_report(ctx: Context, args) -> int:
     return 0
 
 
-COMMANDS = {"start": cmd_start, "keep": cmd_keep, "block": cmd_block, "log": cmd_log, "need": cmd_need,
-            "brief": cmd_brief, "report": cmd_report}
+COMMANDS = {"start": cmd_start, "keep": cmd_keep, "block": cmd_block, "reopen": cmd_reopen, "log": cmd_log,
+            "need": cmd_need, "brief": cmd_brief, "report": cmd_report}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -945,12 +1215,15 @@ def build_parser() -> argparse.ArgumentParser:
         epilog="Every command checks the graph first and refuses an invalid graph.")
     sub = parser.add_subparsers(dest="command", required=True, metavar="command")
 
-    def add(name: str, text: str, node: bool = False) -> argparse.ArgumentParser:
+    def add(name: str, text: str, node: bool = False, pushes: bool = True) -> argparse.ArgumentParser:
         command = sub.add_parser(name, help=text, description=text)
         command.add_argument("graph", type=Path, help="the path of graph.md")
         if node:
             command.add_argument("id", help="the node id")
         command.add_argument("--dry-run", action="store_true", help="print the actions, change nothing")
+        if pushes:
+            command.add_argument("--no-push", action="store_true",
+                                 help="do not push the work branch after the commit")
         return command
 
     start = add("start", "open a ready node: checkout, branch, risk class, red check", node=True)
@@ -959,18 +1232,21 @@ def build_parser() -> argparse.ArgumentParser:
     keep = add("keep", "grade the merged tree and land the node, or count a failed attempt (exit 3 at the third)",
                node=True)
     keep.add_argument("--review", metavar="RESULT", help="the one-line result of the node review (risk paths need it)")
-    keep.add_argument("--no-push", action="store_true", help="do not push the work branch")
     block = add("block", "set the node BLOCKED; its branch and checkout stay", node=True)
     block.add_argument("--reason", required=True, help="why the node is blocked")
+    reopen = add("reopen", "after a re-plan: a BLOCKED node is IN-PROGRESS again on its kept branch and checkout, "
+                 "attempts=0", node=True)
+    reopen.add_argument("--reason", required=True, help="the re-plan; the Log entry is `<id> re-planned: <reason>`")
     log = add("log", "append a dated Log entry")
     log.add_argument("entry", help=f"the entry; the row is at most {wg.LOG_ENTRY_CAP} characters")
     need = add("need", f"append an entry under `## {NEEDS}`")
     need.add_argument("text", help="what the operator must decide or supply")
-    brief = add("brief", "print a subagent brief made of pointers", node=True)
+    brief = add("brief", "print a subagent brief made of pointers", node=True, pushes=False)
     brief.add_argument("--kind", required=True, choices=["implement", "review", "followup"])
     brief.add_argument("--since", metavar="SHA", help="followup: the commit the remediation started from")
     brief.add_argument("--findings", metavar="FILE", help="followup: the file that lists the findings")
-    add("report", "states, closed and blocked nodes, operator entries, branch and pull request")
+    add("report", "states, closed and blocked nodes, operator entries, backlog, branch and pull request",
+        pushes=False)
     return parser
 
 

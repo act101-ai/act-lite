@@ -74,8 +74,10 @@ request.
    from where it left its base to its head, with two reviewers on two axes:
    correctness, and conformance to the requirements.
    - **Skip it** when the graph's Log holds `completion review: <sha>` and
-     no file outside the graph's directory changed after that commit
-     (`report`: "last reviewed head"). Cite the entry in the report.
+     only graph files changed after that sha (`report`: "last reviewed
+     head"). The sha is the head of the work branch that includes the fixes
+     of the completion review, recorded after its fix pass and its follow-up
+     passed (execute-work §5.6). Cite the entry in the report.
    - After the one fix pass, run step 2's checks again, then the one
      follow-up. Then stop: what is still open is decided as a new node, a
      backlog line or a rejected finding, each with its reason.

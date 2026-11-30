@@ -14,20 +14,35 @@ written.
 
 - A citation is the operator's words with their date, or the path of the
   project file or spec the rule comes from. A file citation counts only from
-  the project's instruction files (CLAUDE.md, AGENTS.md, CONTRIBUTING, the
-  documents they name, CI configuration) and from a spec or spec section the
-  operator approved. A file or amendment an agent wrote is never a citation
-  on its own authority. Session memory is never a citation.
+  the project's instruction files (`CLAUDE.md`, `AGENTS.md`, `REVIEW.md`,
+  `CONTRIBUTING*`, and each file under `.github/`, `.claude/` or
+  `docs/agents/`) and from a spec the operator approved, which the graph
+  header names in its **Authority:** line. Any other file is not a citation,
+  also when it exists. A file inside the graph's own directory is never a
+  citation unless **Authority:** names it. A file or amendment an agent
+  wrote is never a citation on its own authority. Session memory is never a
+  citation.
 - To propose a rule, give the operator the rule, the failure it prevents
   with its evidence, what it costs (time, blocked work, maintenance) and
   what it gains. Write it only after the operator approves it, with its
   citation.
 - Every rule in a graph carries its citation. A rule without one is deleted,
   not debated. Do not write a second rule to work around it. The validator
-  (`check`) refuses a header rule line that has neither the path of an
-  existing project file outside the graph's directory nor a quotation in
-  double quotes with its date (YYYY-MM-DD), and any citation of "session
-  memory".
+  (`check`) refuses a header rule line that has neither the path of such a
+  file nor a quotation in double quotes with its date (YYYY-MM-DD), and any
+  citation of "session memory".
+- **A graph written before this format** fails `check` at resume with "rule
+  without a citation". The controller does not stop and does not ask. For
+  each line that `check` names:
+  - When the operator's words are in the Log, the spec, a project
+    instruction file or this conversation, add the quotation and its date.
+  - When the line cites a spec the operator approved, name that spec in the
+    header's **Authority:** line.
+  - Otherwise the line is void. Move it into the Log as
+    `voided rule: <text>` and delete it from the header. This is one hand
+    edit, because `log` refuses a graph that is not valid.
+
+  Then commit, push, run `check` again and continue.
 - A skill's own rules are its defaults and carry no citation.
 - Rule files are the repo rule file, `REVIEW.md`, the repo profile (§6), the
   repo's verify and steward skills, and CI configuration. An agent never
@@ -275,24 +290,41 @@ keeps the state of a graph. The controller does not edit the state in
 `graph.md` by hand and makes no bookkeeping commit: the tool does both. Each
 command validates first and takes `--dry-run`.
 
+Each tool commit is pushed: `start`, `keep` (also for a failed attempt),
+`block`, `reopen`, `log` and `need` push the work branch after the commit,
+unless `--no-push` is given. A push that fails or is rejected is printed as
+`push: FAILED <reason>`. It is not an error exit and not an attempt: the
+commit is made, and the next push carries it. `start` and `keep` refuse on
+the repository's default branch: create a work branch first. No command
+pushes to the default branch.
+
 | Command | Does |
 |---|---|
 | `check` | Refuses a graph that is not valid (format §7). Exit status 0 is the only proof of validity. |
 | `ready`, `status` | The nodes to run now; counts for each state, the schedule and the stuck nodes. |
-| `start <id> [--green-at-base "<reason>"]` | Creates the checkout and the branch `<work-branch>--<id>`. Sets the risk class from the node's Files. Runs Acceptance and requires it to fail (a run that executes no test counts as a failure). Sets `IN-PROGRESS`, with the checkout, the risk class and the attempt count in Refs. Commits. |
-| `keep <id> [--review "<result>"]` | Refuses a node branch that edits `graph.md`, `history.md` or `backlog.md`. Sets the risk class again from the real diff and requires `--review` on a risk node. Merges the work tip into the node branch. Runs Acceptance and the keep-check there. Fast-forwards the work branch. Sets `DONE`, archives, makes one commit, pushes, and removes the checkout and the node branch. A failure (a merge conflict included) counts an attempt; the third sets `BLOCKED` and keeps the commits, the branch and the checkout. |
-| `block <id> --reason "<text>"` | Sets `BLOCKED(<reason>)`. |
-| `log "<entry>"` | Adds a Log entry. |
-| `need "<text>"` | Adds an entry to `## Needs operator`. |
-| `brief <id> --kind implement\|review\|followup [--since <sha>] [--findings <file>]` | Writes the brief for a subagent. |
-| `report` | Writes the status report: the states, the closed and blocked nodes, the operator entries, the work branch and whether it is pushed, the last reviewed head, the floor command, and the pull request state. |
+| `start <id> [--green-at-base "<reason>"]` | Creates the checkout and the branch `<work-branch>--<id>`. Sets the risk class from the node's Files. Runs Acceptance and requires it to fail (a run that executes no test counts as a failure). Sets `IN-PROGRESS`, with the checkout, the risk class and the attempt count in Refs. Commits and pushes. |
+| `keep <id> [--review "<result>"]` | Refuses a node branch that edits `graph.md`, `history.md` or `backlog.md`. Sets the risk class again from the real diff and requires `--review` on a risk node. Merges the work tip into the node branch. Runs Acceptance and the keep-check there. Fast-forwards the work branch. Sets `DONE`, archives, makes one commit, pushes, and removes the checkout and the node branch. A failure (a merge conflict included) counts an attempt; the third sets `BLOCKED` and keeps the commits, the branch and the checkout. When a step fails after the fast-forward and before the graph commit (a commit hook, for example), `keep` puts the work branch and the graph files back, keeps the checkout and the node branch, counts no attempt and exits non-zero: correct the cause and run `keep` again. |
+| `block <id> --reason "<text>"` | Sets `BLOCKED(<reason>)`. The branch and the checkout stay. Commits and pushes. |
+| `reopen <id> --reason "<text>"` | After a re-plan: sets a `BLOCKED` node `IN-PROGRESS` again on its kept branch and checkout, with `attempts=0`, and adds the Log entry `<id> re-planned: <reason>`. Makes the checkout again from the branch when it is gone. Deletes nothing. Commits and pushes. |
+| `log "<entry>"` | Adds a Log entry. Commits and pushes. |
+| `need "<text>"` | Adds an entry to `## Needs operator`. Commits and pushes. |
+| `brief <id> --kind implement\|review\|followup [--since <sha>] [--findings <file>]` | Writes the brief for a subagent. The implement brief holds the risk class, the implementer's rules (the plan first on a risk node, the Premises check, test-first with the red and the green output, no stubs, no edit of the graph files, no dependency change the contract does not name, no agent) and what the implementer reports: status, commits, the Acceptance output, each finding with its file and line. |
+| `report` | Writes the status report: the states, the closed and blocked nodes, the operator entries, the lines of `backlog.md`, the Log entries that hold "author's call" and "not run", the graph path, the work branch, its web link for a GitHub `origin` and whether it is pushed, the last reviewed head, the floor command, and the pull request state. |
 | `archive` | Moves closed rows and old Log entries to `history.md`. |
 
 When the session cannot run the tool, do the same steps by hand, in the
 same order, and say so in the report. A change of plan (a new or split
-node, an edge, a contract, a `DROPPED(<evidence>)` node, a re-planned node
-set back to `TODO`) is not state: the controller edits it, records the
-reason with `log`, runs `check`, commits and pushes.
+node, an edge, a contract, a `DROPPED(<evidence>)` node) is not state: the
+controller edits it, records the reason with `log`, runs `check`, commits
+and pushes.
+
+After `BLOCKED`, the controller re-plans the node or splits it, on the kept
+commits. Nothing is deleted.
+
+- **Re-plan:** change the contract when the re-plan changes it, then run
+  `reopen <id> --reason "<text>"`.
+- **Split:** make the new nodes and run `check`. Set the old node
+  `DROPPED(split into <ids>)` by hand edit, and record it with `log`.
 
 ## 11. A spec change
 

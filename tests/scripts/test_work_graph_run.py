@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import io
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -122,6 +123,18 @@ class Repo:
         git(self.tmp, "init", "-q", "--bare", "-b", "main", str(origin))
         git(self.root, "remote", "add", "origin", str(origin))
         return origin
+
+    def hook(self, base, name, body):
+        """Install the executable git hook `name` in the repository at `base`."""
+        hooks = Path(git(base, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "hooks"
+        hooks.mkdir(parents=True, exist_ok=True)
+        path = hooks / name
+        path.write_text(body, encoding="utf-8")
+        path.chmod(path.stat().st_mode | stat.S_IXUSR)
+        return path
+
+    def log_events(self):
+        return [event for date, event in wg.load(self.graph).log if date == TODAY]
 
     def close(self):
         self._tmp.cleanup()
@@ -263,6 +276,48 @@ class StartTests(RunCase):
         self.assertIn("work--N1", out)
         self.assertFalse(r.wt("N1").exists())
         self.assertEqual(self.snapshot(r), before)
+
+    def test_default_branch_refused_by_fallback_name(self):
+        for name in ("main", "master"):
+            with self.subTest(name=name):
+                r = self.repo()
+                git(r.root, "branch", "-m", "work", name)
+                for args in (("start", "N1"), ("start", "N1", "--dry-run")):
+                    code, out = r.cli(*args)
+                    self.assertEqual(code, 1, out)
+                    self.assertIn("create a work branch first", out)
+                self.assertEqual(r.subjects(name), ["init"])
+                self.assertEqual(r.branches(), [name])
+                self.assertFalse(r.wt("N1").exists())
+
+    def test_default_branch_refused_by_origin_head(self):
+        r = self.repo()
+        r.add_origin()
+        git(r.root, "push", "-q", "origin", "work:trunk")
+        git(r.root, "remote", "set-head", "origin", "trunk")
+        git(r.root, "branch", "-m", "work", "trunk")
+        code, out = r.cli("start", "N1")
+        self.assertEqual(code, 1, out)
+        self.assertIn("trunk is the default branch", out)
+        self.assertIn("create a work branch first", out)
+        self.assertEqual(r.branches(), ["trunk"])
+        # origin/HEAD names the default branch: `main` is then a work branch like any other.
+        git(r.root, "branch", "-m", "trunk", "main")
+        code, out = r.cli("start", "N1", "--no-push")
+        self.assertEqual(code, 0, out)
+
+    def test_start_pushes_the_work_branch(self):
+        r = self.repo(rows=[row("N1"), row("N2")], nodes={"N1": contract(), "N2": contract()})
+        origin = r.add_origin()
+        code, out = r.cli("start", "N1")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(git(origin, "rev-parse", "work"), r.head())
+        self.assertIn("push: origin work", out.splitlines())
+        pushed = r.head()
+        code, out = r.cli("start", "N2", "--no-push")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(git(origin, "rev-parse", "work"), pushed)
+        self.assertIn("push: skipped (--no-push)", out.splitlines())
 
 
 class KeepTests(RunCase):
@@ -444,13 +499,192 @@ class KeepTests(RunCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(git(origin, "rev-parse", "work"), r.head())
         self.assertIn("push: origin work", out.splitlines())
-        pushed = r.head()
         self.assertEqual(r.cli("start", "N2")[0], 0)
+        pushed = r.head()
+        self.assertEqual(git(origin, "rev-parse", "work"), pushed)
         r.commit(r.wt("N2"), {"two.txt": "x\n"})
         code, out = r.cli("keep", "N2", "--no-push")
         self.assertEqual(code, 0, out)
         self.assertEqual(git(origin, "rev-parse", "work"), pushed)
         self.assertNotEqual(r.head(), pushed)
+
+    def test_default_branch_refused(self):
+        r = self.started()
+        r.commit(r.wt("N1"), {"done.txt": "x\n"})
+        git(r.root, "branch", "-m", "work", "main")
+        head = r.head("main")
+        for args in (("keep", "N1"), ("keep", "N1", "--dry-run")):
+            code, out = r.cli(*args)
+            self.assertEqual(code, 1, out)
+            self.assertIn("main is the default branch", out)
+            self.assertIn("create a work branch first", out)
+        self.assertEqual(r.head("main"), head)
+        self.assertEqual(r.row("N1").state, "IN-PROGRESS")
+
+    def test_failing_graph_commit_restores_the_state_before_keep(self):
+        done = [row(f"A{i}", state="DONE", refs="abc1234") for i in range(wg.CLOSED_CAP)]
+        r = self.started(rows=done + [row("N1")], nodes={"N1": contract()})
+        tip = r.commit(r.wt("N1"), {"done.txt": "x\n"})
+        hook = r.hook(r.root, "pre-commit", "#!/bin/sh\necho 'hook: the commit is refused' >&2\nexit 1\n")
+        before = self.snapshot(r), r.head("work--N1")
+        code, out = r.cli("keep", "N1")
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("N1: keep failed after the fast-forward", out)
+        self.assertIn("run keep again", out)
+        self.assertEqual((self.snapshot(r), r.head("work--N1")), before)  # head, graph.md, branches, checkouts, status
+        self.assertEqual(git(r.root, "diff", "--cached", "--name-only"), "")
+        self.assertFalse((r.root / "done.txt").exists())  # the work branch is back at its sha
+        self.assertFalse((r.root / GRAPH_DIR / "history.md").exists())  # the archive pass is undone
+        node = r.row("N1")
+        self.assertEqual(node.state, "IN-PROGRESS")
+        self.assertEqual(node.refs, "wt .worktrees/t/N1; risk=no; attempts=0")  # no attempt was counted
+        self.assertEqual(r.subjects()[0], "work(N1): start")
+        self.assertTrue((r.wt("N1") / "done.txt").is_file())
+        self.assertEqual(r.head("work--N1")[:len(tip)], tip)  # the node branch keeps every commit
+        hook.unlink()
+        code, out = r.cli("keep", "N1")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(r.row("N1").state, "DONE")
+        self.assertEqual(r.subjects()[:2], ["work(N1): keep", "impl"])
+        self.assertEqual(r.changed(), [GRAPH, f"{GRAPH_DIR}/history.md"])
+        self.assertEqual(git(r.root, "status", "--porcelain"), "")
+
+    def test_rejected_push_is_reported_and_keep_is_done(self):
+        r = self.started()
+        origin = r.add_origin()
+        r.hook(origin, "pre-receive", "#!/bin/sh\necho 'rejected by the server' >&2\nexit 1\n")
+        r.commit(r.wt("N1"), {"done.txt": "x\n"})
+        code, out = r.cli("keep", "N1")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(r.row("N1").state, "DONE")
+        self.assertNotIn("attempt", out)  # no attempt was counted
+        self.assertEqual(r.subjects()[0], "work(N1): keep")
+        self.assertTrue(any(line.startswith("push: FAILED ") for line in out.splitlines()), out)
+        self.assertEqual(git(origin, "branch", "--format=%(refname:short)"), "")
+        self.assertFalse(r.wt("N1").exists())
+
+    def test_failed_checkout_removal_is_reported_and_keep_is_done(self):
+        r = self.started()
+        r.commit(r.wt("N1"), {"done.txt": "x\n"})
+        git(r.root, "worktree", "lock", str(r.wt("N1")))
+        code, out = r.cli("keep", "N1")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(r.row("N1").state, "DONE")
+        self.assertEqual(r.subjects()[0], "work(N1): keep")
+        self.assertTrue(any(line.startswith("not removed: .worktrees/t/N1") for line in out.splitlines()), out)
+        self.assertFalse(any(line.startswith("removed:") for line in out.splitlines()), out)
+        self.assertTrue(r.wt("N1").is_dir())
+        self.assertIn("work--N1", r.branches())
+
+    def test_failed_attempt_is_pushed(self):
+        r = self.started()
+        origin = r.add_origin()
+        r.commit(r.wt("N1"), {"wrong.txt": "x\n"})
+        code, out = r.cli("keep", "N1")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(r.subjects()[0], "work(N1): attempt 1 failed")
+        self.assertEqual(git(origin, "rev-parse", "work"), r.head())
+        self.assertIn("push: origin work", out.splitlines())
+        pushed = r.head()
+        code, out = r.cli("keep", "N1", "--no-push")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(git(origin, "rev-parse", "work"), pushed)
+
+
+class ReopenTests(RunCase):
+    def blocked(self, **kw):
+        r = self.started(**kw)
+        self.tip = r.commit(r.wt("N1"), {"wrong.txt": "x\n"})
+        codes = [r.cli("keep", "N1")[0] for _ in range(3)]
+        self.assertEqual(codes, [1, 1, 3])
+        self.assertTrue(r.row("N1").state.startswith("BLOCKED("))
+        return r
+
+    def test_reopen_sets_the_node_in_progress_on_its_kept_branch(self):
+        r = self.blocked()
+        code, out = r.cli("reopen", "N1", "--reason", "split the parser from the writer")
+        self.assertEqual(code, 0, out)
+        node = r.row("N1")
+        self.assertEqual(node.state, "IN-PROGRESS")
+        self.assertEqual(node.refs, "wt .worktrees/t/N1; risk=no; attempts=0")
+        self.assertIn("N1 re-planned: split the parser from the writer", r.log_events())
+        self.assertEqual(r.subjects()[0], "work(N1): reopen")
+        self.assertEqual(r.changed(), [GRAPH])
+        self.assertEqual(git(r.root, "status", "--porcelain"), "")
+        self.assertIn("work--N1", r.branches())
+        self.assertTrue((r.wt("N1") / "wrong.txt").is_file())
+        self.assertEqual(r.head("work--N1^{/impl}")[:len(self.tip)], self.tip)  # nothing was deleted
+        self.assertEqual(wg.check(wg.load(r.graph)), [])
+        for line in ("node: N1", "state: IN-PROGRESS", "branch: work--N1", "worktree: .worktrees/t/N1"):
+            self.assertIn(line, out.splitlines())
+        # The reopened node runs again: three new attempts, then a keep that lands.
+        r.commit(r.wt("N1"), {"done.txt": "x\n"})
+        code, out = r.cli("keep", "N1")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(r.row("N1").state, "DONE")
+
+    def test_reopen_recreates_a_missing_checkout_from_the_branch(self):
+        r = self.blocked()
+        tip = r.head("work--N1")
+        git(r.root, "worktree", "remove", "--force", str(r.wt("N1")))
+        self.assertFalse(r.wt("N1").exists())
+        code, out = r.cli("reopen", "N1", "--reason", "new plan")
+        self.assertEqual(code, 0, out)
+        self.assertTrue((r.wt("N1") / "wrong.txt").is_file())
+        self.assertEqual(git(r.wt("N1"), "branch", "--show-current"), "work--N1")
+        self.assertEqual(r.head("work--N1"), tip)
+        self.assertEqual(r.row("N1").state, "IN-PROGRESS")
+        self.assertIn("worktree: .worktrees/t/N1 (recreated from work--N1)", out.splitlines())
+
+    def test_reopen_recreates_a_checkout_deleted_by_hand(self):
+        r = self.blocked()
+        shutil.rmtree(r.wt("N1"))
+        code, out = r.cli("reopen", "N1", "--reason", "new plan")
+        self.assertEqual(code, 0, out)
+        self.assertTrue((r.wt("N1") / "wrong.txt").is_file())
+
+    def test_reopen_needs_a_blocked_node(self):
+        r = self.started()
+        before = self.snapshot(r)
+        code, out = r.cli("reopen", "N1", "--reason", "x")
+        self.assertEqual(code, 1)
+        self.assertIn("N1 is IN-PROGRESS, not BLOCKED", out)
+        self.assertEqual(self.snapshot(r), before)
+
+    def test_reopen_needs_the_kept_branch(self):
+        r = self.repo()
+        self.assertEqual(r.cli("block", "N1", "--reason", "needs the staging database")[0], 0)
+        before = self.snapshot(r)
+        code, out = r.cli("reopen", "N1", "--reason", "x")
+        self.assertEqual(code, 1)
+        self.assertIn("the branch work--N1 does not exist", out)
+        self.assertEqual(self.snapshot(r), before)
+
+    def test_reopen_needs_a_reason(self):
+        r = self.blocked()
+        code, out = r.cli("reopen", "N1", "--reason", "  ")
+        self.assertEqual(code, 1)
+        self.assertIn("--reason needs a text", out)
+
+    def test_reopen_dry_run_changes_nothing(self):
+        r = self.blocked()
+        git(r.root, "worktree", "remove", "--force", str(r.wt("N1")))
+        before = self.snapshot(r)
+        code, out = r.cli("reopen", "N1", "--reason", "new plan", "--dry-run")
+        self.assertEqual(code, 0, out)
+        self.assertIn("would: git worktree add .worktrees/t/N1 work--N1", out.splitlines())
+        self.assertEqual(self.snapshot(r), before)
+
+    def test_reopen_is_in_the_help(self):
+        out = io.StringIO()
+        with redirect_stdout(out), self.assertRaises(SystemExit):
+            wg.main(["--help"])
+        self.assertIn("  reopen <graph.md> <id> --reason", out.getvalue())
+        self.assertIn("reopen", wg.__doc__)
+        out = io.StringIO()
+        with redirect_stdout(out), self.assertRaises(SystemExit):
+            wg.main(["reopen", "--help"])
+        self.assertIn("--reason", out.getvalue())
 
 
 class BlockLogNeedTests(RunCase):
@@ -506,6 +740,58 @@ class BlockLogNeedTests(RunCase):
         self.assertEqual(r.text().count("## Needs operator"), 1)
         self.assertEqual(wg.check(wg.load(r.graph)), [])
 
+    def test_each_graph_commit_is_pushed(self):
+        r = self.started()
+        origin = r.add_origin()
+        self.assertEqual(r.cli("keep", "N1", "--no-push")[0], 1)
+        self.assertEqual(r.cli("keep", "N1", "--no-push")[0], 1)
+        self.assertEqual(r.cli("keep", "N1", "--no-push")[0], 3)
+        for args in (("reopen", "N1", "--reason", "new plan"), ("log", "an entry"), ("need", "a request"),
+                     ("block", "N1", "--reason", "x")):
+            with self.subTest(command=args[0]):
+                pushed = r.head()
+                code, out = r.cli(*args, "--no-push")
+                self.assertEqual(code, 0, out)
+                self.assertNotEqual(r.head(), pushed)
+                self.assertIn("push: skipped (--no-push)", out.splitlines())
+                if args[0] != "reopen":  # one reopen: the node is IN-PROGRESS after it
+                    code, out = r.cli(*args)
+                    self.assertEqual(code, 0, out)
+                    self.assertEqual(git(origin, "rev-parse", "work"), r.head())
+                    self.assertIn("push: origin work", out.splitlines())
+
+    def test_rejected_push_is_not_an_error(self):
+        r = self.started()
+        origin = r.add_origin()
+        r.hook(origin, "pre-receive", "#!/bin/sh\necho 'rejected by the server' >&2\nexit 1\n")
+        for args in (("log", "an entry"), ("need", "a request"), ("block", "N1", "--reason", "x"),
+                     ("reopen", "N1", "--reason", "new plan")):
+            with self.subTest(command=args[0]):
+                head = r.head()
+                code, out = r.cli(*args)
+                self.assertEqual(code, 0, out)
+                self.assertNotEqual(r.head(), head)  # the command's own work is committed
+                self.assertTrue(any(line.startswith("push: FAILED ") for line in out.splitlines()), out)
+        self.assertEqual(r.row("N1").refs, "wt .worktrees/t/N1; risk=no; attempts=0")
+        self.assertEqual(git(origin, "branch", "--format=%(refname:short)"), "")
+
+    def test_no_command_pushes_to_the_default_branch(self):
+        r = self.repo()
+        origin = r.add_origin()
+        git(r.root, "push", "-q", "-u", "origin", "work:main")  # the upstream of `work` is origin main
+        main = git(origin, "rev-parse", "main")
+        for args in (("start", "N1"), ("log", "an entry"), ("need", "a request"), ("block", "N1", "--reason", "x"),
+                     ("reopen", "N1", "--reason", "new plan")):
+            with self.subTest(command=args[0]):
+                code, out = r.cli(*args)
+                self.assertEqual(code, 0, out)
+                self.assertEqual(git(origin, "rev-parse", "main"), main)
+                pushes = [line for line in out.splitlines() if line.startswith("push: ")]
+                self.assertEqual(len(pushes), 1, out)
+                self.assertIn("skipped", pushes[0])
+                self.assertIn("default branch", pushes[0])
+        self.assertEqual(git(origin, "branch", "--format=%(refname:short)"), "main")
+
     def test_dry_run_changes_nothing(self):
         r = self.started()
         before = self.snapshot(r)
@@ -553,6 +839,44 @@ class BriefTests(RunCase):
             self.assertIn(line, lines)
         self.assertNotIn("## Plan", out)  # pointers, not pasted content
         self.assertNotIn("Find defects", out)
+
+    def test_implement_brief_has_the_rules_and_the_output_contract(self):
+        r = self.two_nodes()
+        code, out = r.cli("brief", "N2", "--kind", "implement")
+        self.assertEqual(code, 0, out)
+        lines = out.splitlines()
+        for line in ("risk: no",
+                     "rules:",
+                     "- Check the contract's Premises against the live code first.",
+                     "- Work test-first. Report the red output, then the green output.",
+                     "- No stubs, no TODOs, no fake implementations.",
+                     "- Do not edit graph.md, history.md or backlog.md.",
+                     "- Change no dependency and no lockfile unless the contract names it.",
+                     "- Start no agent.",
+                     "report:",
+                     "- status",
+                     "- commits",
+                     "- the Acceptance output",
+                     "- each finding with its file and line"):
+            self.assertIn(line, lines)
+        self.assertFalse(any("checkbox plan" in line for line in lines), out)
+        self.assertLess(lines.index("rules:"), lines.index("report:"))
+
+    def test_implement_brief_of_a_risk_node_asks_for_the_plan_first(self):
+        r = self.repo(nodes={"N1": contract(files="`src/auth/login.py`"), "N2": contract()},
+                      files={"docs/agents/risk-paths.txt": "src/auth/**\n"})
+        code, out = r.cli("brief", "N1", "--kind", "implement")  # before start: the class comes from Files
+        self.assertEqual(code, 0, out)
+        self.assertIn("risk: yes", out.splitlines())
+        self.assertEqual(r.cli("start", "N1")[0], 0)
+        code, out = r.cli("brief", "N1", "--kind", "implement")
+        self.assertEqual(code, 0, out)
+        lines = out.splitlines()
+        self.assertIn("risk: yes", lines)
+        plan = "- Risk node: write the checkbox plan under `## Plan` in the node file first."
+        self.assertEqual(lines[lines.index("rules:") + 1], plan)
+        for kind in ("review",):
+            self.assertNotIn(plan, r.cli("brief", "N1", "--kind", kind)[1].splitlines())
 
     def test_review_brief_has_the_fixed_lines(self):
         r = self.two_nodes()
@@ -623,6 +947,56 @@ class ReportTests(RunCase):
         self.assertIn("not HEAD", reviewed)
         self.assertIn("1 commit since, graph files only", reviewed)
 
+    def test_report_names_the_graph_and_has_no_link_without_github(self):
+        r = self.graph()
+        r.add_origin()
+        with mock.patch.object(run.shutil, "which", return_value=None):
+            code, out = r.cli("report")
+        self.assertEqual(code, 0, out)
+        lines = out.splitlines()
+        self.assertIn(f"graph: {GRAPH}", lines)
+        self.assertIn("author's call: —", lines)
+        self.assertIn("not run: —", lines)
+        self.assertFalse(any(line.startswith(("branch link:", "backlog:")) for line in lines), out)
+
+    def test_report_branch_link_for_a_github_origin(self):
+        for url in ("https://github.com/acme/widgets.git", "https://github.com/acme/widgets",
+                    "git@github.com:acme/widgets.git", "ssh://git@github.com/acme/widgets.git"):
+            with self.subTest(url=url):
+                r = self.graph()
+                git(r.root, "remote", "add", "origin", url)
+                with mock.patch.object(run.shutil, "which", return_value=None):
+                    code, out = r.cli("report")
+                self.assertEqual(code, 0, out)
+                self.assertIn("branch link: https://github.com/acme/widgets/tree/work", out.splitlines())
+
+    def test_report_backlog_and_log_entries(self):
+        r = self.repo(
+            rows=[row("N1")], nodes={"N1": contract()},
+            log=[(TODAY, "Graph created."),
+                 (TODAY, "N1: author's call: the cache key is the path; the spec leaves it open"),
+                 (TODAY, "floor: not run (no network in the sandbox)"),
+                 (TODAY, "N1: Author's call: retries stay at 2")])
+        # The form that every repo accepts: the rows sit in a node table under `## Nodes`.
+        backlog = [row("F1", state="TODO", capability="—").replace("Node F1", "rename `parse` (src/a.py:3)"),
+                   row("F2", state="TODO", capability="—").replace("Node F2", "one more test for the empty file")]
+        r.commit(r.root, {f"{GRAPH_DIR}/backlog.md": "# Backlog\n\n## Nodes\n\n" + HEADER + "\n".join(backlog) + "\n"},
+                 "backlog")
+        with mock.patch.object(run.shutil, "which", return_value=None):
+            code, out = r.cli("report")
+        self.assertEqual(code, 0, out)
+        lines = out.splitlines()
+        for line in ("backlog: # Backlog",
+                     "backlog: ## Nodes",
+                     f"backlog: {backlog[0]}",
+                     f"backlog: {backlog[1]}",
+                     f"author's call: {TODAY} N1: author's call: the cache key is the path; the spec leaves it open",
+                     f"author's call: {TODAY} N1: Author's call: retries stay at 2",
+                     f"not run: {TODAY} floor: not run (no network in the sandbox)"):
+            self.assertIn(line, lines)
+        self.assertEqual(sum(line.startswith("backlog: ") for line in lines), 6)
+        self.assertEqual(sum(line.startswith("not run: ") for line in lines), 1)
+
     def test_report_reviewed_head_is_head(self):
         r = self.graph()
         head = r.head()
@@ -684,9 +1058,51 @@ class CitationTests(RunCase):
                 defects = self.defects(f"**{key}:** blocks loop=F-1..F-99 run the cleanup after each node\n")
                 self.assertTrue(any(d.startswith(f"{key}: rule without a citation: ") for d in defects), defects)
 
-    def test_existing_file_outside_the_graph_is_a_citation(self):
-        self.assertEqual(self.defects("**Hygiene:** `scripts/clean.sh check` — CLAUDE.md\n",
-                                      files={"CLAUDE.md": "# rules\n"}), [])
+    def test_instruction_file_is_a_citation(self):
+        for name in ("CLAUDE.md", "AGENTS.md", "REVIEW.md", "CONTRIBUTING.md", "CONTRIBUTING", "sub/CLAUDE.md",
+                     ".github/workflows/ci.yml", ".claude/rules/commits.md", "docs/agents/profile.md"):
+            with self.subTest(name=name):
+                self.assertEqual(self.defects(f"**Hygiene:** `scripts/clean.sh check` — {name}\n",
+                                              files={name: "# rules\n"}), [])
+
+    def test_other_existing_file_is_not_a_citation(self):
+        for name in ("README.md", "scripts/clean.sh", "docs/notes.md", "docs/CLAUDE.md.bak", "docs/agents.md"):
+            with self.subTest(name=name):
+                defects = self.defects(f"**Hygiene:** run the cleanup after each node — {name}\n",
+                                       files={name: "# text\n"})
+                self.assertTrue(any(d.startswith("Hygiene: rule without a citation") for d in defects), defects)
+
+    def test_file_the_authority_line_names_is_a_citation(self):
+        self.assertEqual(self.defects("**Hygiene:** run the cleanup after each node — spec.md §2\n"), [])
+        defects = self.defects("**Hygiene:** run the cleanup after each node — other.md §2\n",
+                               files={"other.md": "# other\n"})
+        self.assertTrue(any(d.startswith("Hygiene: rule without a citation") for d in defects), defects)
+
+    def test_authority_can_name_a_file_in_the_graph_directory(self):
+        r = self.repo(rows=[row("N1")], nodes={"N1": contract()},
+                      extra_header="**Hygiene:** run the cleanup after each node — design.md §4\n",
+                      files={f"{GRAPH_DIR}/design.md": "# design\n"})
+        self.assertTrue(any(d.startswith("Hygiene: rule without a citation") for d in wg.check(wg.load(r.graph))))
+        r.graph.write_text(r.text().replace("**Authority:** spec.md", f"**Authority:** spec.md, `{GRAPH_DIR}/design.md`"),
+                           encoding="utf-8")
+        self.assertEqual(wg.check(wg.load(r.graph)), [])
+
+    def test_instruction_file_in_the_graph_directory_is_not_a_citation(self):
+        defects = self.defects(f"**Hygiene:** run the cleanup after each node — {GRAPH_DIR}/CLAUDE.md\n",
+                               files={f"{GRAPH_DIR}/CLAUDE.md": "# rules\n"})
+        self.assertTrue(any(d.startswith("Hygiene: rule without a citation") for d in defects), defects)
+
+    def test_old_format_graph_gives_the_citation_defects(self):
+        # A graph written before the citation format: rules dated by the operator, with no quotation.
+        defects = self.defects(
+            "**Workflows:** a pull request after every row (operator, 2026-11-21)\n"
+            "**Hygiene:** `scripts/clean.sh check` after each node — operator, 2026-11-21\n",
+            sections="## Global constraints\n\n- Never force push (operator, 2026-11-21)\n\n",
+            files={"scripts/clean.sh": "#!/bin/sh\n"})
+        self.assertEqual(sorted(d.split(": ", 2)[:2] for d in defects),
+                         [["Global constraints", "rule without a citation"],
+                          ["Hygiene", "rule without a citation"],
+                          ["Workflows", "rule without a citation"]], defects)
 
     def test_file_under_the_graph_directory_is_not_a_citation(self):
         defects = self.defects(f"**Hygiene:** run the cleanup — {GRAPH_DIR}/nodes/N1.md, nodes/N1.md\n")

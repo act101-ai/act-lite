@@ -97,6 +97,9 @@ risk path only at the diff gets its review then, before the next `keep`.
    (define-work step 8). A request from the operator to run or resume this
    graph, made after the graph was pushed, is that approval.
 2. Run `status` and `check`. Both must pass before any work.
+   When `check` reports "rule without a citation" on a graph written before
+   this format, do not stop and do not ask: cite or void each line as
+   common §1 states, run `check` again and continue.
 3. Push the work branch. Open no pull request: deliver-work opens it at
    delivery (§5.6).
 4. If the session offers `work_begin`, call it with `unit` set to the
@@ -118,8 +121,10 @@ not pipe it (including through `tee` or `cat`) or chain it with a write.
 
 ### 5.2 One node
 
-The tool writes the node's state. Nodes never edit `graph.md`, `history.md`
-or `backlog.md`; `keep` refuses a node branch that does.
+The tool writes the node's state with `start`, `keep`, `block` and
+`reopen`, and pushes each commit it makes (common §10). Nodes never edit
+`graph.md`, `history.md` or `backlog.md`; `keep` refuses a node branch that
+does.
 
 If the session offers a tool named `compact`, call `compact` without parameters
 once before starting each row. Use its reply text as the P7 record (`done`).
@@ -148,8 +153,14 @@ If the tool is absent, skip this step.
    fix now, with the `judgment` capability. One failure gets at most 3
    attempts: on the third, the tool sets `BLOCKED` and keeps the commits and
    the branch. Nothing is discarded. The controller records what was tried
-   with `log`, then splits the node or re-plans it (its scope or its
-   approach) on the kept commits (common §10).
+   with `log`, then re-plans the node (its scope or its approach) or splits
+   it, on the kept commits (common §10):
+   - **Re-plan:** run `reopen <id> --reason "<text>"`. The node is
+     `IN-PROGRESS` again on its kept branch and checkout, with the attempt
+     count at 0.
+   - **Split:** make the new nodes and run `check`. Set the old node
+     `DROPPED(split into <ids>)` by hand edit, with a `log` entry. Its
+     branch stays.
 
    After each run of `keep`: if the session offers a tool named
    `work_verdict`, call it with `unit` and `round` from the node's header
@@ -253,10 +264,11 @@ When every node is `DONE` or `DROPPED`:
    `judgment` reviewers on two axes: correctness, and conformance to the
    spec. The fix pass runs as nodes (§5.2). Then run the floor again and
    the one follow-up.
-4. **Record the head:** `log "completion review: <sha>"`, with the head the
-   review covered. deliver-work skips its own review when no file outside
-   the graph's directory changed after that commit (`report`: "last
-   reviewed head").
+4. **Record the head** after the fix pass and its follow-up have passed:
+   `log "completion review: <sha>"`, where `<sha>` is the head of the work
+   branch that includes the fixes. deliver-work skips its own review when
+   only graph files changed after that sha (`report`: "last reviewed
+   head").
 5. **Deliver** in common §2 precedence: the operator's instruction; else
    the project's delivery workflow; else deliver-work, which opens the pull
    request. A defect found in delivery becomes a node, a backlog line or a

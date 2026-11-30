@@ -1,6 +1,6 @@
 ---
 name: work-graph
-description: The work graph format that plan-work creates and execute-work runs, and the process rules that the work skills share. Load it when you have to read, validate, hand-edit or archive a work graph (graph.md, nodes/<id>.md, history.md, backlog.md), map a graph to another ledger, or run scripts/work_graph.py (check, ready, status, archive, start, keep, block, log, need, brief, report).
+description: The work graph format that plan-work creates and execute-work runs, and the process rules that the work skills share. Load it when you have to read, validate, hand-edit or archive a work graph (graph.md, nodes/<id>.md, history.md, backlog.md), map a graph to another ledger, or run scripts/work_graph.py (check, ready, status, archive, start, keep, block, reopen, log, need, brief, report).
 ---
 
 # Work graph
@@ -27,9 +27,9 @@ Use `scripts/work_graph.py <command> <path to graph.md>`:
 - `archive`: move closed rows and old Log entries to `history.md` (`--dry-run`
   reports the moves). With `--rows <json>` the commands read a custom ledger's
   export instead of the table.
-- `start`, `keep`, `block`, `log`, `need`, `brief`, `report`: run the nodes
-  and write the graph's state. `references/process-common.md` §10 states
-  what each command does.
+- `start`, `keep`, `block`, `reopen`, `log`, `need`, `brief`, `report`: run
+  the nodes and write the graph's state. Each commit the tool makes is
+  pushed. `references/process-common.md` §10 states what each command does.
 
 Planning a graph is the plan-work skill; running one is the execute-work
 skill. This skill only describes the files, the shared rules and the script.

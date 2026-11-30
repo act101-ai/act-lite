@@ -14,7 +14,7 @@ skills. Standard library only.
                      the node table (check, ready, status; archive then moves only
                      old Log entries)
 
-    work_graph.py start|keep|block|log|need|brief|report <graph.md> ...
+    work_graph.py start|keep|block|reopen|log|need|brief|report <graph.md> ...
                                        run the nodes: these commands, and the citation
                                        check of `check`, are in work_graph_run.py
 
@@ -761,7 +761,7 @@ def load_full():
 
 def load_run():
     """work_graph_run.py from this file's directory: the run commands (start, keep,
-    block, log, need, brief, report) and the citation check. None when it is absent."""
+    block, reopen, log, need, brief, report) and the citation check. None when it is absent."""
     if "work_graph_run" in sys.modules:
         return sys.modules["work_graph_run"]
     path = Path(__file__).resolve().parent / "work_graph_run.py"
