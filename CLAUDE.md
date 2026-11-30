@@ -49,6 +49,7 @@ Crate dependency order: `act-lite-core` → `act-lite-parser` → `act-lite-lsp`
 - **MCP ↔ CLI parity.** Each MCP analyzer tool returns the same JSON as its `act-lite analyze` command. Tool name = command name with `analyze_` removed and `_`→`-`; a `snake_case` parameter = `--kebab-case` flag. Tool descriptions have one source: `mcp/catalog.rs` (`TOOLS`).
 - **README is tested.** `tests/readme_languages.rs`, `readme_components.rs` and `analyze_deps_coverage.rs` check the README's language list, capability table and dependency-language table against real behavior. Adding or changing a language or capability requires a matching README change.
 - **One version everywhere.** `[workspace.package] version` in `Cargo.toml`, `plugin/.claude-plugin/plugin.json`, and the `act-lite` entry in `.claude-plugin/marketplace.json` must match (`cargo test -p act-lite-cli --test plugin_version`). Bump all three in one commit; tags are `v<version>` and are never moved or deleted.
+- **Patch numbers.** An odd patch number (1.3.5, 1.3.7) is a release of the project's own changes. An even patch number (1.3.6) is reserved for a release that fixes a defect that someone outside the project reported.
 
 ## Plugin (`plugin/`)
 
