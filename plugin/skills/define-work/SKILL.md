@@ -45,8 +45,7 @@ in the session. `graph-format.md` beside it is "format §n".
    node contracts hold Files.
 
 5. **Write `decisions.md`** by hand, in the form of common §5. Row D1 is
-   "The design and the graph as pushed", `proposed`. The rows of step 3
-   follow it.
+   "The design and the graph as pushed", `proposed`.
 
 6. **Commit and push** the two files on a work branch (create one on the
    default branch).

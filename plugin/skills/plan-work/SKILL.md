@@ -51,5 +51,5 @@ session.
     and the graph path, then show the rows.
 
 11. **Hand over.** When the request includes running the graph, continue
-    with execute-work now. Otherwise stop here. Any session can continue
+    with execute-work now. Any session can continue
     with "resume the work in `<graph path>`".

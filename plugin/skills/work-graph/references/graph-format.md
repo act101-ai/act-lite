@@ -24,7 +24,6 @@ A node branch changes none of these files.
 - **Authority:** `design.md` and each other spec file.
 - **Run:** `parallel=<n>` or `off`, `worktrees=<git-ignored dir>`,
   `disk-per-node=<n>G` or `—`. Defaults: `parallel=3`, `disk-per-node=—`.
-  Another value has its citation in parentheses.
 - **Ledger:** optional. Another node ledger (§6).
 - **Workflows:** optional. Each adopted project workflow.
 - **Global constraints:** the requirements that every node inherits, with
@@ -81,7 +80,7 @@ node. Scheduled nodes run at the same time, each in its own checkout.
 
 ## 6. Another node ledger
 
-When the operator asks for an issue tracker or another node ledger, it
+When the operator asks for another node ledger, it
 replaces the node table (`ledgers.md`).
 
 ## 7. A valid graph

@@ -33,8 +33,7 @@ in the session.
 3. **Read the CI configuration** one time, to know what a push starts
    (triggers, path filters). Do not run a local copy of the CI matrix.
 
-4. **Open the PR** one time, as ready, after Gate 2 (common §6; Small
-   work has no gate).
+4. **Open the PR** one time, as ready, after Gate 2 (common §6).
    - Merge the base into the work branch only for a conflict.
    - Use the project's conventions for the title and the body. Otherwise
      the body gives what changed, why, each check with its result, the
@@ -46,7 +45,8 @@ in the session.
      caused, test-first.
    - All fixes for one CI round go in one push.
    - The delivery gets at most two fix pushes. Then stop pushing and add
-     an `open` row to `decisions.md` (common §5).
+     an `open` row to `decisions.md` (common §5; in the report when there
+     is no graph).
    - Report a failure that the work did not cause, with the log excerpt.
 
 6. **Review feedback** from a PR reviewer. Read every item first. Check

@@ -58,7 +58,7 @@ PR body. **Standard** work runs the full line.
 - Table: `| ID | Date | Decision | By | Reason | State |`. IDs: `D1`, `D2`,
   …. `By`: `operator` or `author`.
 - States: `proposed` (the author's recommendation; it waits for a gate),
-  `approved` (with the operator's words in double quotes and the date),
+  `approved YYYY-MM-DD "<operator's words>"`,
   `open` (the item waits for the operator's word), `replaced by D<n>`.
 - Append-only: only the State cell changes. A changed decision is a new
   row that names the row it replaces.
@@ -93,8 +93,7 @@ the design's rows then.
   approves it. The operator answers by id.
 - Record the operator's words with `approve`. A rejected row gets a
   replacing row; correct the design or the graph before the gate closes.
-- Gate 2 also shows each BLOCKED node, each open `high` finding and the
-  `backlog.md` lines.
+- Gate 2 also shows each BLOCKED node and the `backlog.md` lines.
 - D1 is approved last: `approve` refuses it while another row is
   `proposed`, and `start` refuses until it is `approved`. A request to run
   a graph does not approve rows the operator has not seen.
@@ -109,12 +108,13 @@ the design's rows then.
 `REVIEW.md` holds the repo's review rules. Only scoped checks run during a
 node: the checks that cover the files the change touched. The full floor
 runs one time, on the final head after the fix pass. It runs again only if
-the head changed after that. A check run that executed no test is not a
+the head changed after that. When it fails, fix what the work caused one
+time and run it again; a second failure is an `open` row. A check run that executed no test is not a
 pass.
 
 ## 8. Capabilities
 
-- `lookup`: read-only work (find, trace, summarize, run a check).
+- `lookup`: read-only work.
 - `mechanical`: small edits that the contract fully decides.
 - `implementation`: ordinary implementation from a complete contract.
 - `judgment`: choices left to the implementer; shared code; concurrency,
@@ -144,7 +144,8 @@ not run again.
   `REVIEW.md` may redefine `high`.
 - **Fix pass.** One implementer fixes only the `high` findings, test-first,
   as plain commits on the work branch. Each `medium` and `low` finding is
-  one line in `backlog.md`.
+  one line in `backlog.md`; so is a `high` finding that the pass did not
+  close, marked `high`.
 - After the fix pass and the floor (§7): `log "completion review: <sha>"`.
 
 ## 10. Waiting and status
@@ -157,7 +158,7 @@ this session. Something not run is reported as not run.
 
 `python3 <skills dir>/work-graph/scripts/work_graph.py <command> <graph.md> …`
 
-Each command validates first and takes `--dry-run`. The tool pushes each
+Each command takes `--dry-run`. The tool pushes each
 commit it makes (`--no-push` to skip). Only the tool writes state.
 
 | Command | Does |

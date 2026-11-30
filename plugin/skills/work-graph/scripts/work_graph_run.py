@@ -19,7 +19,8 @@ is the same in every repo that ships the skill.
 Every command checks the graph first and refuses an invalid graph. Every
 command takes --dry-run: it prints the actions and changes nothing. A command
 that commits checks its result first: when `check` refuses the result, it
-writes nothing and commits nothing.
+writes nothing and commits nothing. When the commit fails, the files are put
+back as they were and unstaged, and no attempt is counted.
 
 The work branch is the current branch of the checkout that holds the graph.
 A node runs in its own git worktree, `<worktrees of the Run line>/<id>`, on
@@ -30,7 +31,9 @@ in commits this tool makes.
 The decisions ledger is decisions.md, beside graph.md: one table row per
 decision, with the ids D1, D2, ... in order. A row is `proposed`, `open`,
 `approved YYYY-MM-DD "<operator's words>"` or `replaced by D<n>`. decide
-appends a row; approve records the operator's words on rows that wait. D1,
+appends a row; approve records the operator's words on rows that wait. A
+new file gets the standard row D1 first, proposed. A command that edits the
+ledger refuses while decisions.md has uncommitted changes. D1,
 the design and the graph, is never replaced: the design is corrected, then
 D1 is approved.
 
@@ -107,6 +110,7 @@ GRAPH_FILES = (wg.GRAPH, wg.HISTORY, BACKLOG, wg.DECISIONS)
 PROFILE_FILE = "docs/agents/profile.md"
 REVIEW_FILE = "REVIEW.md"
 ATTEMPT_CAP = 3
+DESIGN_DECISION = "The design and the graph as pushed"  # the standard row D1
 BLOCK_REASON = "the operator decides: drop it, or replace it with a new node"
 CONSTRAINTS = "Global constraints"
 CITED_SETTINGS = ("Workflows", "Hygiene", "Findings", "Ledger")
@@ -581,12 +585,22 @@ def add_log(lines: list[str], row: str) -> None:
 
 
 def ledger_lines(graph) -> list[str]:
-    """The lines of decisions.md to edit: a copy, or the title and the table
-    header when the file is absent."""
+    """The lines of decisions.md to edit: a copy. When the file is absent, the
+    title, the table header and the standard row D1 (the design and the graph,
+    proposed): D1 is the design in every ledger, so a new row is D2 or later."""
     lines = graph.docs.get(wg.DECISIONS)
     if lines is not None:
         return list(lines)
-    return ["# Decisions", "", *wg.table_skeleton("", wg.DECISION_HEADER)[2:]]
+    return ["# Decisions", "", *wg.table_skeleton("", wg.DECISION_HEADER)[2:],
+            wg.normal(["D1", today(), DESIGN_DECISION, "author", wg.NONE, "proposed"])]
+
+
+def refuse_dirty_ledger(ctx: Context) -> None:
+    """A command that edits decisions.md starts from the committed file: an
+    uncommitted change (staged, unstaged, or an untracked file) would go into
+    the command's commit unseen."""
+    if git_out(ctx.top, "status", "--porcelain", "--untracked-files=all", "--", ctx.rel(wg.DECISIONS)):
+        raise Refusal(f"{wg.DECISIONS} has uncommitted changes; commit or discard them first")
 
 
 def add_decision(lines: list[str], decision: str, by: str, reason: str, state: str) -> str:
@@ -623,17 +637,33 @@ def save(ctx: Context, docs: dict[str, list[str]], message: str, paths: list[str
     `paths`, and only them, as one commit on the work branch. Returns the
     short id of the commit. The result is checked first: when `check` refuses
     it, nothing is written and nothing is committed. A defect that the archive
-    pass corrects is not a refusal."""
+    pass corrects is not a refusal. When the commit fails, each file in `docs`
+    gets the content it had before the call and is unstaged."""
     result = wg.load(ctx.graph.path, {name: list(lines) for name, lines in docs.items()})
     defects = [defect for defect in wg.check(result) if not defect.endswith("(run archive)")]
     if defects:
         command = re.match(r"work(?:\([^)]*\))?: (\w+)", message).group(1)
         raise Refusal("\n".join(defects + [f"{command}: the result is not a valid graph; nothing is written and "
                                            "nothing is committed"]))
-    wg.write_docs(ctx.graph, docs)
+    written = [ctx.graph.path if name == wg.GRAPH else ctx.graph.root / name for name in docs]
+    before = {path: path.read_bytes() if path.is_file() else None for path in written}
     paths = paths or [ctx.rel(name) for name in docs]
-    git(ctx.top, "add", "--", *paths)
-    git(ctx.top, "commit", "-q", "-m", message, "--only", "--", *paths)
+    try:
+        wg.write_docs(ctx.graph, docs)
+        git(ctx.top, "add", "--", *paths)
+        git(ctx.top, "commit", "-q", "-m", message, "--only", "--", *paths)
+    except BaseException as err:
+        git(ctx.top, "reset", "-q", "--", *paths, check=False)
+        for path, content in before.items():
+            if content is None:
+                path.unlink(missing_ok=True)
+            elif not path.is_file() or path.read_bytes() != content:
+                path.write_bytes(content)
+        if not isinstance(err, Exception):
+            raise
+        command = re.match(r"work(?:\([^)]*\))?: (\w+)", message).group(1)
+        raise Refusal(f"{command}: the commit failed: {err}\n{command}: the files are as they were before the "
+                      "command; nothing is staged and nothing is committed") from err
     if wg.old_log_dates(wg.load(ctx.graph.path)):
         print(f"note: the Log now holds entries older than {wg.LOG_WINDOW_DAYS} days; run archive and commit it")
     return git_out(ctx.top, "rev-parse", "--short", "HEAD")
@@ -753,11 +783,20 @@ def fail_attempt(ctx: Context, node_id: str, failure: str, output: str = "", no_
         add_log(lines, log_line(
             f"{node_id}: BLOCKED after {count} attempts: {failure}; branch {ctx.node_branch(node_id)} and "
             f"checkout {match.group(1).strip() if match else '?'} kept", fit=True))
+        try:
+            refuse_dirty_ledger(ctx)
+        except Refusal as err:
+            raise Refusal(f"{err}\n{node_id}: {failure}; no attempt is counted. Correct the cause and run keep "
+                          "again.", err.code) from err
         docs[wg.DECISIONS] = ledger_lines(graph)
         decision = add_decision(docs[wg.DECISIONS], f"{node_id} BLOCKED after {count} attempts: {short(failure)}",
                                 "author", BLOCK_REASON, "open")
     lines[row.index] = row_line(lines[row.index], state, refs)
-    save(ctx, docs, f"work({node_id}): attempt {count} failed")
+    try:
+        save(ctx, docs, f"work({node_id}): attempt {count} failed")
+    except Refusal as err:
+        raise Refusal(f"{err}\n{node_id}: {failure}; no attempt is counted. Correct the cause and run keep "
+                      "again.", err.code) from err
     pushed = push(ctx, no_push)
     if output:
         tail(output)
@@ -960,6 +999,8 @@ def cmd_block(ctx: Context, args) -> int:
     row = find_row(graph, node_id)
     if row.closed:
         raise Refusal(f"{node_id} is {row.state.split('(')[0]}; only an open node can be blocked")
+    if row.state.startswith("BLOCKED("):
+        raise Refusal(f"{node_id} is {row.state} already; its open decision is in {ctx.rel(wg.DECISIONS)}")
     reason = cell(args.reason)
     if not reason:
         raise Refusal("--reason needs a text")
@@ -967,6 +1008,7 @@ def cmd_block(ctx: Context, args) -> int:
     state = blocked_state(lines[row.index], None, "", reason, ("BLOCKED(…)",))
     lines[row.index] = row_line(lines[row.index], state, None)
     add_log(lines, log_line(f"{node_id}: BLOCKED: {reason}", fit=True))
+    refuse_dirty_ledger(ctx)
     ledger = ledger_lines(graph)
     decision = add_decision(ledger, f"{node_id} BLOCKED: {reason}", "author", BLOCK_REASON, "open")
     if ctx.dry:
@@ -1016,6 +1058,7 @@ def cmd_decide(ctx: Context, args) -> int:
     if args.words is not None and args.by != "operator":
         raise Refusal("--words needs --by operator: only the operator's words approve a decision")
     state = "open" if args.open else "proposed" if args.words is None else approved_state(args.words)
+    refuse_dirty_ledger(ctx)
     lines = ledger_lines(graph)
     old = None
     if args.replaces == "D1":
@@ -1052,6 +1095,7 @@ def cmd_approve(ctx: Context, args) -> int:
     state = approved_state(args.words)
     if wg.DECISIONS not in graph.docs:
         raise Refusal(f"{ctx.rel(wg.DECISIONS)} does not exist; there is no decision to approve")
+    refuse_dirty_ledger(ctx)
     rows = wg.decisions(graph)
     if "all" in args.ids:
         if len(args.ids) > 1:
@@ -1331,8 +1375,8 @@ def build_parser() -> argparse.ArgumentParser:
     block.add_argument("--reason", required=True, help="why the node is blocked")
     log = add("log", "append a dated Log entry")
     log.add_argument("entry", help=f"the entry; the row is at most {wg.LOG_ENTRY_CAP} characters")
-    decide = add("decide", f"append a row to {wg.DECISIONS} (created when absent) and print its id; the row is "
-                 "proposed unless --open or --words is given")
+    decide = add("decide", f"append a row to {wg.DECISIONS} and print its id; the row is proposed unless --open "
+                 "or --words is given; a new file gets the standard row D1 first")
     decide.add_argument("decision", help="the decision, in one line")
     decide.add_argument("--by", required=True, choices=list(wg.DECISION_BY), help="who made the decision")
     decide.add_argument("--reason", required=True, help="why")

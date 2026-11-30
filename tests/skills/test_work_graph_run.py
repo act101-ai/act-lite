@@ -718,9 +718,6 @@ class BlockLogTests(RunCase):
     def test_each_graph_commit_is_pushed(self):
         r = self.started()
         origin = r.add_origin()
-        self.assertEqual(r.cli("keep", "N1", "--no-push")[0], 1)
-        self.assertEqual(r.cli("keep", "N1", "--no-push")[0], 1)
-        self.assertEqual(r.cli("keep", "N1", "--no-push")[0], 3)
         for args in (("log", "an entry"), DECIDE, ("approve", "all", "--words", "yes"),
                      ("block", "N1", "--reason", "x")):
             with self.subTest(command=args[0]):
@@ -731,6 +728,8 @@ class BlockLogTests(RunCase):
                 self.assertIn("push: skipped (--no-push)", out.splitlines())
                 if args[0] == "approve":  # a second `approve all` needs a new proposed row
                     self.assertEqual(r.cli(*DECIDE, "--no-push")[0], 0)
+                if args[0] == "block":  # a node is blocked one time
+                    args = ("block", "N2", "--reason", "x")
                 code, out = r.cli(*args)
                 self.assertEqual(code, 0, out)
                 self.assertEqual(git(origin, "rev-parse", "work"), r.head())
@@ -827,13 +826,23 @@ class DecideTests(RunCase):
 
     def test_decide_creates_the_file(self):
         r = self.repo(decisions=None)
-        code, out = r.cli("decide", "The design and the graph as pushed", "--by", "author", "--reason", "—")
+        code, out = r.cli("decide", "cache by path", "--by", "author", "--reason", "the spec leaves it open")
         self.assertEqual(code, 0, out)
-        self.assertEqual((r.root / DECISIONS).read_text(encoding="utf-8"),
-                         ledger(decision("D1", state="proposed")))
-        self.assertIn("decision: D1", out.splitlines())
+        # The standard row D1 comes first: the new row is D2.
+        self.assertEqual((r.root / DECISIONS).read_text(encoding="utf-8"), ledger(
+            decision("D1", state="proposed"),
+            decision("D2", "cache by path", reason="the spec leaves it open", state="proposed")))
+        self.assertIn("decision: D2", out.splitlines())
         self.assertEqual(r.changed(), [DECISIONS])
         self.assertEqual(wg.check(wg.load(r.graph)), [])
+        for extra, state in ((("--open",), "open"), (("--words", "go"), f'approved {TODAY} "go"')):
+            with self.subTest(state=state):
+                r = self.repo(decisions=None)
+                code, out = r.cli("decide", "region eu", "--by", "operator", "--reason", "data law", *extra)
+                self.assertEqual(code, 0, out)
+                self.assertEqual([(d[0], d[1], d[4]) for d in r.ledger()],
+                                 [("D1", "The design and the graph as pushed", "proposed"), ("D2", "region eu", state)])
+                self.assertEqual(r.cli("start", "N1")[0], 1)  # D1 is not approved
 
     def test_decide_open_and_approved_states(self):
         r = self.repo()
@@ -1116,6 +1125,119 @@ class SafeWriteTests(RunCase):
                     self.assertIn("N1 has used its 3 attempts; it cannot start again", out)
                 self.assertEqual(self.snapshot(r), before)
                 self.assertFalse(r.wt("N1").exists())
+
+
+class CommitFailureTests(RunCase):
+    """A commit that fails leaves every file as it was before the command, and nothing staged."""
+
+    HOOK = "#!/bin/sh\necho 'hook: the commit is refused' >&2\nexit 1\n"
+
+    def state(self, r):
+        # The work branch, the graph files, the index and the working tree. (keep merges the work
+        # branch into the node branch before it grades: the node branch is not part of this state.)
+        path = r.root / DECISIONS
+        return (r.head(), r.text(), path.read_bytes() if path.is_file() else None,
+                git(r.root, "diff", "--cached", "--name-only"), git(r.root, "status", "--porcelain"), r.branches())
+
+    def two_failed(self):
+        r = self.started(decisions=ledger(decision("D1"), decision("D2", "cache by path", state="proposed")))
+        r.commit(r.wt("N1"), {"wrong.txt": "x\n"})
+        self.assertEqual([r.cli("keep", "N1")[0] for _ in range(2)], [1, 1])
+        return r
+
+    def test_each_command_puts_its_files_back(self):
+        r = self.two_failed()
+        hook = r.hook(r.root, "pre-commit", self.HOOK)
+        before = self.state(r)
+        for args in (("log", "an entry"), DECIDE, ("approve", "D2", "--words", "yes"),
+                     ("block", "N1", "--reason", "x"), ("keep", "N1")):
+            with self.subTest(command=args[0]):
+                code, out = r.cli(*args)
+                self.assertEqual(code, 1, out)
+                self.assertIn("the commit failed", out)
+                self.assertIn("hook: the commit is refused", out)
+                self.assertIn("nothing is committed", out)
+                self.assertEqual(self.state(r), before)
+        self.assertIn("no attempt is counted", out)  # the third failed keep
+        self.assertEqual(r.row("N1").refs, "wt .worktrees/t/N1; attempts=2")
+        self.assertEqual(r.row("N1").state, "IN-PROGRESS")
+        hook.unlink()
+        self.assertEqual(r.cli("keep", "N1")[0], 3)
+        self.assertEqual(r.changed(), [DECISIONS, GRAPH])
+
+    def test_a_ledger_that_decide_would_create_is_removed(self):
+        r = self.repo(decisions=None)
+        r.hook(r.root, "pre-commit", self.HOOK)
+        before = self.snapshot(r)
+        for args in (DECIDE, ("block", "N1", "--reason", "x")):
+            code, out = r.cli(*args)
+            self.assertEqual(code, 1, out)
+            self.assertIn("the commit failed", out)
+            self.assertFalse((r.root / DECISIONS).exists())
+            self.assertEqual(git(r.root, "diff", "--cached", "--name-only"), "")
+            self.assertEqual(self.snapshot(r), before)
+
+
+class LedgerGuardTests(RunCase):
+    def test_block_refuses_a_node_that_is_blocked(self):
+        r = self.started()
+        self.assertEqual(r.cli("block", "N1", "--reason", "needs the staging database")[0], 0)
+        before = self.snapshot(r)
+        for args in (("block", "N1", "--reason", "again"), ("block", "N1", "--reason", "again", "--dry-run")):
+            code, out = r.cli(*args)
+            self.assertEqual(code, 1, out)
+            self.assertIn("N1 is BLOCKED(needs the staging database) already", out)
+            self.assertEqual(self.snapshot(r), before)
+        self.assertEqual([d[4] for d in r.ledger()].count("open"), 1)
+        # A node that the third failure blocked.
+        r = self.started()
+        r.commit(r.wt("N1"), {"wrong.txt": "x\n"})
+        self.assertEqual([r.cli("keep", "N1")[0] for _ in range(3)], [1, 1, 3])
+        code, out = r.cli("block", "N1", "--reason", "again")
+        self.assertEqual(code, 1, out)
+        self.assertIn("N1 is BLOCKED(3 attempts: acceptance exit 1) already", out)
+        self.assertEqual([d[4] for d in r.ledger()].count("open"), 1)
+
+    MESSAGE = "decisions.md has uncommitted changes; commit or discard them first"
+
+    def dirty(self, kind):
+        r = self.repo(decisions=None if kind == "untracked" else ledger(
+            decision("D1"), decision("D2", "cache by path", state="proposed")))
+        text = ledger(decision("D1"), decision("D2", "cache by path", state="proposed"),
+                      decision("D3", "by hand", state="proposed"))
+        (r.root / DECISIONS).write_text(text, encoding="utf-8")
+        if kind == "staged":
+            git(r.root, "add", "--", DECISIONS)
+        return r
+
+    def test_decide_approve_and_block_refuse_a_ledger_with_uncommitted_changes(self):
+        for kind in ("unstaged", "staged", "untracked"):
+            r = self.dirty(kind)
+            before = self.snapshot(r), (r.root / DECISIONS).read_bytes()
+            for args in (DECIDE, (*DECIDE, "--dry-run"), ("approve", "D2", "--words", "yes"),
+                         ("approve", "all", "--words", "yes"), ("block", "N1", "--reason", "x")):
+                with self.subTest(kind=kind, command=args[0]):
+                    code, out = r.cli(*args)
+                    self.assertEqual(code, 1, out)
+                    self.assertIn(self.MESSAGE, out)
+                    self.assertEqual((self.snapshot(r), (r.root / DECISIONS).read_bytes()), before)
+            self.assertEqual(r.cli("log", "an entry")[0], 0)  # a command that leaves the ledger alone runs
+
+    def test_third_failure_refuses_a_ledger_with_uncommitted_changes(self):
+        r = self.started()
+        r.commit(r.wt("N1"), {"wrong.txt": "x\n"})
+        self.assertEqual([r.cli("keep", "N1")[0] for _ in range(2)], [1, 1])
+        (r.root / DECISIONS).write_text(APPROVED + decision("D2", "by hand", state="proposed") + "\n", encoding="utf-8")
+        head = r.head()
+        code, out = r.cli("keep", "N1")
+        self.assertEqual(code, 1, out)
+        self.assertIn(self.MESSAGE, out)
+        self.assertIn("no attempt is counted", out)
+        self.assertEqual(r.head(), head)
+        self.assertEqual(r.row("N1").refs, "wt .worktrees/t/N1; attempts=2")
+        r.commit(r.root, {}, "the ledger")
+        self.assertEqual(r.cli("keep", "N1")[0], 3)
+        self.assertEqual([d[0] for d in r.ledger()], ["D1", "D2", "D3"])
 
 
 class ParserTests(RunCase):
