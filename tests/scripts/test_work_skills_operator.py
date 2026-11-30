@@ -23,14 +23,22 @@ def flat(text):
 
 REQUIRED = {
     "plan-work/SKILL.md": (
-        "**A plan has no operator questions.**",
+        # A plan has no operator questions.
+        "No question goes into the graph for",
         "**No operator questions.**",
         "Questions are asked during planning only",
     ),
     "execute-work/SKILL.md": (
-        "**Execution asks the operator nothing.**",
-        "### Open choices",
-        "Take the recommended option",
+        "Execution asks the operator nothing.",
+    ),
+    # The shared rules of the work skills: where the open-choices section and
+    # the rules notice live now.
+    "work-graph/references/process-common.md": (
+        "## 4. Questions and open choices",
+        "Planning exists so that execution never",
+        "A graph that leaves a choice to the",
+        "Take the option that best meets the spec",
+        "record it with `log` as the author's call",
         "This notice governs adding a rule.",
     ),
     "work-graph/references/graph-format.md": (
@@ -63,6 +71,7 @@ CHECKED = (
     "diagnose-defect/SKILL.md",
     "work-graph/references/graph-format.md",
     "work-graph/references/node-template.md",
+    "work-graph/references/process-common.md",
 )
 
 

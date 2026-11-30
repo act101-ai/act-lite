@@ -2,14 +2,14 @@
 
 The default ledger is the node table in `graph.md` with `history.md`. When the
 operator asks for another ledger, the graph uses it. The process does not
-change: nodes, edges, contracts, states, the ready set and the verification
-stages are the same. Only the place that stores the node rows changes.
+change: nodes, edges, contracts, states, the ready set and the reviews are
+the same. Only the place that stores the node rows changes.
 
 ## What stays in files
 
 - `graph.md`: the header and the Log. Its `## Nodes` section holds one line:
   `Nodes live in <ledger>. Mapping: ledger.md.`
-- `nodes/<id>.md`: every contract and plan, named by the ledger's id. The
+- `nodes/<id>.md`: every contract, named by the ledger's id. The
   ledger's record of a node links to this file.
 
 ## ledger.md
@@ -21,7 +21,7 @@ ledger does it:
 |---|---|
 | Create | Create a node with its id, title and a link to `nodes/<id>.md`. Use the id the ledger assigns as the node id and name the node file after it. |
 | Edge | Record that one node depends on another, as a dependency that blocks readiness. |
-| State | Set each of `TODO`, `PLANNED`, `IN-PROGRESS`, `DONE`, `BLOCKED(reason)`, `DROPPED(evidence)`. Where the ledger has no status for a state, record it with a label. |
+| State | Set each of `TODO`, `IN-PROGRESS`, `DONE`, `BLOCKED(reason)`, `DROPPED(evidence)`. Where the ledger has no status for a state, record it with a label. |
 | Capability | Record `lookup`, `mechanical`, `implementation` or `judgment`. |
 | Refs | Add commits and acceptance results to a node. |
 | Export | List every node with its id, its dependencies, its state in this skill's states, and its capability (key `capability`; `graph-format.md` §3 states the older form that still loads). |

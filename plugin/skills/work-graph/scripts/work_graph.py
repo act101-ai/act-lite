@@ -14,6 +14,10 @@ skills. Standard library only.
                      the node table (check, ready, status; archive then moves only
                      old Log entries)
 
+    work_graph.py start|keep|block|reopen|log|need|brief|report <graph.md> ...
+                                       run the nodes: these commands, and the citation
+                                       check of `check`, are in work_graph_run.py
+
 A graph directory holds graph.md (header, node table, Log), nodes/<id>.md (one
 contract per node) and history.md (closed rows and old Log entries). When the
 module work_graph_full.py is beside this file, it adds the backlog and the
@@ -508,6 +512,9 @@ def check(graph: Graph) -> list[str]:
         defects.append(f"Log entry {date} is older than {LOG_WINDOW_DAYS} days before the newest entry (run archive)")
     if ext_for(graph):
         defects += EXT.extra_checks(graph, sys.modules[__name__])
+    run = load_run()
+    if run:
+        defects += run.citation_defects(graph)
     return defects
 
 
@@ -691,7 +698,12 @@ def archive(graph: Graph, dry_run: bool = False) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    argv = sys.argv[1:] if argv is None else list(argv)
+    run = load_run()
+    if run and argv and argv[0] in run.COMMANDS:
+        return run.main(argv)
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], epilog=run.USAGE if run else None,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=["check", "ready", "status", "archive"])
     parser.add_argument("graph", type=Path)
     parser.add_argument("--rows", help="a custom ledger's JSON export (file, or - for stdin)")
@@ -743,6 +755,21 @@ def load_full():
     spec = importlib.util.spec_from_file_location("work_graph_full", path)
     module = importlib.util.module_from_spec(spec)
     sys.modules["work_graph_full"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def load_run():
+    """work_graph_run.py from this file's directory: the run commands (start, keep,
+    block, reopen, log, need, brief, report) and the citation check. None when it is absent."""
+    if "work_graph_run" in sys.modules:
+        return sys.modules["work_graph_run"]
+    path = Path(__file__).resolve().parent / "work_graph_run.py"
+    if not path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("work_graph_run", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["work_graph_run"] = module
     spec.loader.exec_module(module)
     return module
 
