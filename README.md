@@ -1935,11 +1935,10 @@ the reverse; a user with both binaries sees one set of secrets per project.
 The `plugin/` directory is a Claude Code plugin that registers the MCP server
 and adds nine skills: eight that you invoke and one shared skill.
 
-- `define-work` turns a request into a design document with no open
-  question before code is written: repo recon, questions only when they pass
-  the question test, the author's own checks, and the operator's approval
-  before anything is built. The design is committed and pushed; the pull
-  request opens at delivery.
+- `define-work` turns a request into a design document before code is
+  written. It asks no question: each choice is a row in the decisions ledger,
+  which the operator reviews at a gate before anything is built. The design
+  is committed and pushed; the pull request opens at delivery.
 - `plan-work` plans the work as a resumable work graph.
 - `execute-work` runs the work graph to completion.
 - `deliver-work` takes finished work to a reviewed, CI-green pull request and
@@ -1961,7 +1960,7 @@ and adds nine skills: eight that you invoke and one shared skill.
 `work-graph` is a shared skill, not one you invoke. It defines the work-graph
 format that `plan-work` writes and `execute-work` runs, and holds the script
 that checks a work graph and runs its nodes (`start`, `keep`, `block`,
-`reopen`, `log`, `need`, `brief`, `report`), with each commit pushed.
+`decide`, `approve`, `log`, `brief`, `report`), with each commit pushed.
 `plan-work` and `execute-work` load it.
 
 The plugin is published in the

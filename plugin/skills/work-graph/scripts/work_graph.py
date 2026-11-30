@@ -14,14 +14,17 @@ skills. Standard library only.
                      the node table (check, ready, status; archive then moves only
                      old Log entries)
 
-    work_graph.py start|keep|block|reopen|log|need|brief|report <graph.md> ...
-                                       run the nodes: these commands, and the citation
-                                       check of `check`, are in work_graph_run.py
+    work_graph.py start|keep|block|log|decide|approve|brief|report <graph.md> ...
+                                       run the nodes and keep the decisions ledger: these
+                                       commands, and the citation check of `check`, are in
+                                       work_graph_run.py
 
 A graph directory holds graph.md (header, node table, Log), nodes/<id>.md (one
-contract per node) and history.md (closed rows and old Log entries). When the
-module work_graph_full.py is beside this file, it adds the backlog and the
-findings machinery; this file is the same in every repo that ships the skill.
+contract per node), history.md (closed rows and old Log entries) and
+decisions.md (the decisions ledger: one table row per decision, with the ids
+D1, D2, ...). `check` validates decisions.md when it exists. When the module
+work_graph_full.py is beside this file, it adds the backlog and the findings
+machinery; this file is the same in every repo that ships the skill.
 """
 
 from __future__ import annotations
@@ -64,6 +67,20 @@ DEFAULT_PARALLEL = 3  # operator decision 2026-10-21
 
 GRAPH = "graph.md"
 HISTORY = "history.md"
+DECISIONS = "decisions.md"
+DECISION_HEADER = ("ID", "Date", "Decision", "By", "Reason", "State")
+DECISION_ID_RE = re.compile(r"^D[1-9]\d*$")
+DECISION_BY = ("operator", "author")
+DECISION_STATE_RE = re.compile(r'^(?:proposed|open|approved \d{4}-\d{2}-\d{2} ".+"|replaced by (D[1-9]\d*))$')
+
+USAGE = """\
+graph commands (this file):
+  check   <graph.md>     refuse a malformed graph or decisions ledger; one line per defect
+  ready   <graph.md>     the nodes to run now
+  status  <graph.md>     counts per state, the ready set, the schedule, stuck nodes
+  archive <graph.md> [--dry-run]
+                         move closed rows and old Log entries to history.md
+"""
 
 
 @dataclass
@@ -81,6 +98,22 @@ class Row:
     @property
     def closed(self) -> bool:
         return self.state == "DONE" or self.state.startswith("DROPPED(")
+
+
+@dataclass
+class Decision:
+    id: str
+    date: str
+    decision: str
+    by: str
+    reason: str
+    state: str
+    index: int  # line index in decisions.md
+
+    @property
+    def kind(self) -> str:
+        """proposed, open, approved or replaced."""
+        return self.state.split(" ", 1)[0]
 
 
 @dataclass
@@ -272,7 +305,7 @@ def load(path: Path | str, docs: dict[str, list[str]] | None = None, rows: objec
     docs = dict(docs or {})
     newlines: dict[str, str] = {}
     ext = EXT if rows is None else None
-    for name in (GRAPH, HISTORY) + (tuple(ext.FILES) if ext else ()):
+    for name in (GRAPH, HISTORY, DECISIONS) + (tuple(ext.FILES) if ext else ()):
         doc = read_doc(path if name == GRAPH else path.parent / name)
         if doc is not None:
             newlines[name] = doc[1]
@@ -302,6 +335,59 @@ def load(path: Path | str, docs: dict[str, list[str]] | None = None, rows: objec
     if ext:
         graph.extra = ext.extra_rows(graph, sys.modules[__name__])
     return graph
+
+
+def decision_table(lines: list[str]) -> tuple[int | None, list[tuple[int, list[str]]]]:
+    """(the line index of the ledger's table header, (line index, cells) of each
+    row under it). The header index is None when the table is absent."""
+    head = next((i for i, raw in enumerate(lines)
+                 if raw.lstrip().startswith("|") and tuple(split_cells(raw.rstrip())) == DECISION_HEADER), None)
+    rows: list[tuple[int, list[str]]] = []
+    if head is not None:
+        for i in range(head + 1, len(lines)):
+            line = lines[i].rstrip()
+            if not line.lstrip().startswith("|"):
+                break
+            if not is_separator(line):
+                rows.append((i, split_cells(line)))
+    return head, rows
+
+
+def decisions(graph: Graph) -> list[Decision]:
+    """The well-formed rows of decisions.md; none when the file is absent."""
+    _, rows = decision_table(graph.docs.get(DECISIONS, []))
+    return [Decision(*cells, index=i) for i, cells in rows if len(cells) == len(DECISION_HEADER)]
+
+
+def decision_defects(graph: Graph) -> list[str]:
+    """One line per defect of decisions.md. A graph without the file is valid."""
+    if DECISIONS not in graph.docs:
+        return []
+    head, rows = decision_table(graph.docs[DECISIONS])
+    if head is None:
+        return [f"{DECISIONS}: no table with the header {normal(list(DECISION_HEADER))}"]
+    out = []
+    ids = {cells[0] for _, cells in rows if len(cells) == len(DECISION_HEADER)}
+    seen: set[str] = set()
+    for _, cells in rows:
+        if len(cells) != len(DECISION_HEADER):
+            out.append(f"{DECISIONS}: malformed row: {normal(cells)}")
+            continue
+        row_id, _, _, by, _, state = cells
+        if not DECISION_ID_RE.match(row_id):
+            out.append(f"{DECISIONS}: id {row_id} is not of the form D<n>")
+        elif row_id in seen:
+            out.append(f"{DECISIONS}: duplicate id {row_id}")
+        seen.add(row_id)
+        if by not in DECISION_BY:
+            out.append(f"{DECISIONS}: {row_id}: By {by} is not operator or author")
+        match = DECISION_STATE_RE.match(state)
+        if not match:
+            out.append(f"{DECISIONS}: {row_id}: State {state} is not proposed, open, "
+                       'approved YYYY-MM-DD "<operator\'s words>" or replaced by D<n>')
+        elif match.group(1) and match.group(1) not in ids:
+            out.append(f"{DECISIONS}: {row_id}: replaced by {match.group(1)} names no row")
+    return out
 
 
 def ext_for(graph: Graph):
@@ -510,6 +596,7 @@ def check(graph: Graph) -> list[str]:
             defects.append(f"Log entry {date} exceeds {LOG_ENTRY_CAP} characters")
     for date in old_log_dates(graph):
         defects.append(f"Log entry {date} is older than {LOG_WINDOW_DAYS} days before the newest entry (run archive)")
+    defects += decision_defects(graph)
     if ext_for(graph):
         defects += EXT.extra_checks(graph, sys.modules[__name__])
     run = load_run()
@@ -697,18 +784,25 @@ def archive(graph: Graph, dry_run: bool = False) -> list[str]:
     return moves
 
 
+def build_parser() -> argparse.ArgumentParser:
+    """The parser of the graph commands. The run commands have their own (work_graph_run.py)."""
+    run = load_run()
+    parser = argparse.ArgumentParser(prog="work_graph.py", description=__doc__.splitlines()[0],
+                                     epilog=USAGE + ("\n" + run.USAGE if run else ""),
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("command", choices=["check", "ready", "status", "archive"])
+    parser.add_argument("graph", type=Path, help="the path of graph.md")
+    parser.add_argument("--rows", help="a custom ledger's JSON export (file, or - for stdin)")
+    parser.add_argument("--dry-run", action="store_true", help="archive: report the moves, write nothing")
+    return parser
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
     run = load_run()
     if run and argv and argv[0] in run.COMMANDS:
         return run.main(argv)
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], epilog=run.USAGE if run else None,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["check", "ready", "status", "archive"])
-    parser.add_argument("graph", type=Path)
-    parser.add_argument("--rows", help="a custom ledger's JSON export (file, or - for stdin)")
-    parser.add_argument("--dry-run", action="store_true", help="archive: report the moves, write nothing")
-    args = parser.parse_args(argv)
+    args = build_parser().parse_args(argv)
     rows = None
     if args.rows is not None:
         text = sys.stdin.read() if args.rows == "-" else Path(args.rows).read_text(encoding="utf-8")
@@ -761,7 +855,7 @@ def load_full():
 
 def load_run():
     """work_graph_run.py from this file's directory: the run commands (start, keep,
-    block, reopen, log, need, brief, report) and the citation check. None when it is absent."""
+    block, log, decide, approve, brief, report) and the citation check. None when it is absent."""
     if "work_graph_run" in sys.modules:
         return sys.modules["work_graph_run"]
     path = Path(__file__).resolve().parent / "work_graph_run.py"

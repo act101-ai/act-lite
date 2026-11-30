@@ -9,13 +9,12 @@ from __future__ import annotations
 import datetime as dt
 import io
 import os
-import shutil
 import stat
 import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -31,6 +30,21 @@ TODAY = dt.date.today().isoformat()
 GRAPH_DIR = "docs/work/t"
 GRAPH = f"{GRAPH_DIR}/graph.md"
 RED = "`test -f done.txt` → exit 0"
+DECISIONS = f"{GRAPH_DIR}/decisions.md"
+LEDGER_HEAD = ("# Decisions\n\n| ID | Date | Decision | By | Reason | State |\n"
+               "|----|------|----------|----|--------|-------|\n")
+BLOCK_REASON = "the operator decides: drop it, or replace it with a new node"
+
+
+def decision(id_, text="The design and the graph as pushed", by="author", reason="—", state=f'approved {TODAY} "go"'):
+    return f"| {id_} | {TODAY} | {text} | {by} | {reason} | {state} |"
+
+
+def ledger(*rows):
+    return LEDGER_HEAD + "".join(line + "\n" for line in rows)
+
+
+APPROVED = ledger(decision("D1"))  # Gate 1 is passed: D1 is approved
 
 
 def row(id_, depends="—", state="TODO", capability="implementation", refs="—"):
@@ -53,7 +67,7 @@ def git(cwd, *args, check=True):
 class Repo:
     """A temporary git repository on the branch `work` with one graph in docs/work/t/."""
 
-    def __init__(self, rows, nodes, extra_header="", sections="", files=None, log=None):
+    def __init__(self, rows, nodes, extra_header="", sections="", files=None, log=None, decisions=APPROVED):
         self._tmp = tempfile.TemporaryDirectory()
         self.tmp = Path(self._tmp.name).resolve()
         self.root = self.tmp / "repo"
@@ -72,6 +86,8 @@ class Repo:
         )
         tree = {".gitignore": ".worktrees/\n", "spec.md": "# spec\n", GRAPH: text}
         tree.update({f"{GRAPH_DIR}/nodes/{id_}.md": body for id_, body in nodes.items()})
+        if decisions is not None:
+            tree[DECISIONS] = decisions
         tree.update(files or {})
         self.write(self.root, tree)
         git(self.root, "add", "-A")
@@ -133,6 +149,10 @@ class Repo:
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
         return path
 
+    def ledger(self):
+        """(id, decision, by, reason, state) of each row of decisions.md."""
+        return [(d.id, d.decision, d.by, d.reason, d.state) for d in wg.decisions(wg.load(self.graph))]
+
     def log_events(self):
         return [event for date, event in wg.load(self.graph).log if date == TODAY]
 
@@ -189,7 +209,7 @@ class StartTests(RunCase):
         self.assertIn("the graph is not valid", out)
         self.assertEqual(self.snapshot(r), before)
 
-    def test_red_at_start_opens_the_node(self):
+    def test_start_opens_the_node(self):
         r = self.repo()
         code, out = r.cli("start", "N1")
         self.assertEqual(code, 0, out)
@@ -197,76 +217,85 @@ class StartTests(RunCase):
         self.assertEqual(git(r.wt("N1"), "branch", "--show-current"), "work--N1")
         node = r.row("N1")
         self.assertEqual(node.state, "IN-PROGRESS")
-        self.assertEqual(node.refs, "wt .worktrees/t/N1; risk=no; attempts=0")
+        self.assertEqual(node.refs, "wt .worktrees/t/N1; attempts=0")
         self.assertEqual(r.subjects()[:2], ["work(N1): start", "init"])
         self.assertEqual(r.changed(), [GRAPH])
         self.assertEqual(git(r.root, "status", "--porcelain"), "")
-        for line in ("node: N1", "branch: work--N1", "worktree: .worktrees/t/N1", "risk: no", "acceptance: red"):
+        for line in ("node: N1", "branch: work--N1", "worktree: .worktrees/t/N1"):
             self.assertIn(line, out.splitlines())
+        self.assertFalse(any(line.startswith(("risk", "acceptance:", "exit:", "tests:")) for line in out.splitlines()), out)
+
+    def test_start_runs_no_check(self):
+        # The Acceptance passes at start and would leave a file: start does not run it.
+        r = self.repo(nodes={"N1": contract(acceptance="`touch ran.txt` → exit 0"), "N2": contract()},
+                      files={"docs/agents/profile.md": "- **test-count:** `(\\d+) passed`\n"})
+        with mock.patch.object(run, "run_check", side_effect=AssertionError("start ran a check")):
+            code, out = r.cli("start", "N1")
+        self.assertEqual(code, 0, out)
+        self.assertFalse((r.wt("N1") / "ran.txt").exists())
+        self.assertEqual(r.row("N1").state, "IN-PROGRESS")
+        self.assertEqual(r.log_events(), ["Graph created."])
+        code, out = r.cli("start", "N1", "--dry-run")
+        self.assertNotIn("touch ran.txt", out)
+
+    def test_start_needs_an_acceptance_command(self):
+        r = self.repo()
+        path = r.root / GRAPH_DIR / "nodes" / "N1.md"
+        with mock.patch.object(wg, "check", return_value=[]):
+            path.write_text(path.read_text(encoding="utf-8").replace(RED, "it works → exit 0"), encoding="utf-8")
+            code, out = r.cli("start", "N1")
+        self.assertEqual(code, 1)
+        self.assertIn("N1: the contract has no Acceptance command", out)
+
+    def test_gate_1_refuses_without_a_ledger(self):
+        r = self.repo(decisions=None)
+        before = self.snapshot(r)
+        for args in (("start", "N1"), ("start", "N1", "--dry-run")):
+            code, out = r.cli(*args)
+            self.assertEqual(code, 1, out)
+            self.assertIn(f"Gate 1: {DECISIONS} does not exist", out)
+            self.assertIn("the operator reviews the ledger first", out)
+        self.assertEqual(self.snapshot(r), before)
+        self.assertFalse(r.wt("N1").exists())
+
+    def test_gate_1_refuses_while_d1_is_not_approved(self):
+        cases = (
+            (ledger(decision("D1", state="proposed"), decision("D2", "later")), "proposed"),
+            (ledger(decision("D1", state="open")), "open"),
+            (ledger(decision("D1", state="replaced by D2"), decision("D2", "later")), "replaced"),
+            (ledger(decision("D2", "later")), "absent"),
+        )
+        for text, kind in cases:
+            with self.subTest(kind=kind):
+                r = self.repo(decisions=text)
+                before = self.snapshot(r)
+                code, out = r.cli("start", "N1")
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"Gate 1: D1 is {kind} in {DECISIONS}, not approved", out)
+                self.assertIn("the operator reviews the ledger first", out)
+                self.assertNotIn("D2", out)
+                self.assertEqual(self.snapshot(r), before)
+
+    def test_gate_1_passes_with_later_proposed_and_open_rows(self):
+        # The author records proposed rows during execution: the work continues.
+        r = self.repo(decisions=ledger(decision("D1"), decision("D2", "N9 BLOCKED: x", state="open"),
+                                       decision("D3", "old", state="replaced by D4"),
+                                       decision("D4", "new", by="operator"),
+                                       decision("D5", "cache by path", state="proposed")))
+        code, out = r.cli("start", "N1")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(r.row("N1").state, "IN-PROGRESS")
+
+    def test_gate_1_passes_after_approve(self):
+        r = self.repo(decisions=ledger(decision("D1", state="proposed")))
+        self.assertEqual(r.cli("start", "N1")[0], 1)
+        self.assertEqual(r.cli("approve", "all", "--words", "approved, go")[0], 0)
+        code, out = r.cli("start", "N1")
+        self.assertEqual(code, 0, out)
 
     def test_node_checkout_holds_the_start_commit(self):
         r = self.started()
         self.assertEqual(r.head("work--N1"), r.head("work"))
-
-    def test_green_at_base_refused_and_undone(self):
-        r = self.repo(nodes={"N1": contract(acceptance="`true` → exit 0"), "N2": contract()})
-        before = self.snapshot(r)
-        code, out = r.cli("start", "N1")
-        self.assertEqual(code, 1)
-        self.assertIn("the check grades nothing", out)
-        self.assertFalse(r.wt("N1").exists())
-        self.assertEqual(self.snapshot(r), before)
-
-    def test_green_at_base_accepted_with_reason(self):
-        r = self.repo(nodes={"N1": contract(acceptance="`true` → exit 0"), "N2": contract()})
-        code, out = r.cli("start", "N1", "--green-at-base", "characterization test of existing code")
-        self.assertEqual(code, 0, out)
-        self.assertEqual(r.row("N1").state, "IN-PROGRESS")
-        log = wg.load(r.graph).log
-        self.assertIn((TODAY, "N1: green at base: characterization test of existing code"), log)
-        self.assertIn("acceptance: green at base", out.splitlines())
-        self.assertEqual(r.changed(), [GRAPH])
-
-    def test_zero_executed_tests_is_red(self):
-        r = self.repo(
-            nodes={"N1": contract(acceptance="`echo '0 passed'` → pass"), "N2": contract()},
-            files={"docs/agents/profile.md": "# Profile\n\n- **test-count:** `(\\d+) passed`\n"})
-        code, out = r.cli("start", "N1")
-        self.assertEqual(code, 0, out)
-        self.assertIn("acceptance: red", out.splitlines())
-        self.assertIn("tests: 0", out.splitlines())
-
-    def test_executed_tests_and_exit_zero_is_green(self):
-        r = self.repo(
-            nodes={"N1": contract(acceptance="`echo '2 passed; 3 passed'` → pass"), "N2": contract()},
-            files={"docs/agents/profile.md": "- **test-count:** `(\\d+) passed`\n"})
-        code, out = r.cli("start", "N1")
-        self.assertEqual(code, 1)
-        self.assertIn("the check grades nothing", out)
-
-    def test_risk_from_files(self):
-        r = self.repo(
-            rows=[row("N1"), row("N2"), row("N3")],
-            nodes={"N1": contract(files="`src/auth/login.py`, `README.md`"),
-                   "N2": contract(files="`src/ui/view.py`"),
-                   "N3": contract(files="`deep/a/b/Cargo.lock`")},
-            files={"docs/agents/risk-paths.txt": "# risk paths\nsrc/auth/**   **/Cargo.lock\n\n"})
-        for id_, risk in (("N1", "yes"), ("N2", "no"), ("N3", "yes")):
-            code, out = r.cli("start", id_)
-            self.assertEqual(code, 0, out)
-            self.assertIn(f"risk: {risk}", out.splitlines())
-            self.assertIn(f"risk={risk};", r.row(id_).refs)
-
-    def test_risk_list_is_the_union_with_the_default_branch(self):
-        r = self.repo(nodes={"N1": contract(files="`src/auth/login.py`"), "N2": contract()},
-                      files={"docs/agents/risk-paths.txt": "src/auth/**\n"})
-        r.add_origin()
-        git(r.root, "push", "-q", "origin", "work:main")
-        git(r.root, "remote", "set-head", "origin", "main")
-        r.commit(r.root, {"docs/agents/risk-paths.txt": "# emptied on the work branch\n"}, "weaken")
-        code, out = r.cli("start", "N1")
-        self.assertEqual(code, 0, out)
-        self.assertIn("risk: yes", out.splitlines())
 
     def test_dry_run_changes_nothing(self):
         r = self.repo()
@@ -346,16 +375,6 @@ class StartTests(RunCase):
         self.assertEqual(code, 1, out)
         self.assertIn("master is the default branch", out)
 
-    def test_risk_list_reads_the_default_branch_the_remote_names(self):
-        r = self.repo(nodes={"N1": contract(files="`src/auth/login.py`"), "N2": contract()},
-                      files={"docs/agents/risk-paths.txt": "src/auth/**\n"})
-        r.add_origin(head="trunk")
-        git(r.root, "push", "-q", "origin", "work:trunk")
-        r.commit(r.root, {"docs/agents/risk-paths.txt": "# emptied on the work branch\n"}, "weaken")
-        code, out = r.cli("start", "N1")
-        self.assertEqual(code, 0, out)
-        self.assertIn("risk: yes", out.splitlines())
-
     def test_start_pushes_the_work_branch(self):
         r = self.repo(rows=[row("N1"), row("N2")], nodes={"N1": contract(), "N2": contract()})
         origin = r.add_origin()
@@ -388,6 +407,17 @@ class KeepTests(RunCase):
         self.assertEqual(git(r.root, "status", "--porcelain"), "")
         self.assertIn("state: DONE", out.splitlines())
         self.assertIn(f"commit: {sha}", out.splitlines())
+        self.assertNotIn("risk", out)
+
+    def test_refs_of_an_older_graph_with_a_risk_class_still_work(self):
+        r = self.started()
+        text = r.text().replace("wt .worktrees/t/N1; attempts=0", "wt .worktrees/t/N1; risk=yes; attempts=1")
+        r.commit(r.root, {GRAPH: text}, "an older graph")
+        git(r.wt("N1"), "merge", "-q", "work")
+        sha = r.commit(r.wt("N1"), {"done.txt": "x\n"})
+        code, out = r.cli("keep", "N1")  # no review is asked for
+        self.assertEqual(code, 0, out)
+        self.assertEqual(r.row("N1").refs, f"{sha}; acceptance pass")
 
     def test_archive_runs_in_the_same_commit(self):
         done = [row(f"A{i}", state="DONE", refs="abc1234") for i in range(wg.CLOSED_CAP)]
@@ -413,10 +443,11 @@ class KeepTests(RunCase):
         code, out = r.cli("keep", "N1")
         self.assertEqual(code, 1)
         self.assertIn("is dirty", out)
-        self.assertEqual(r.row("N1").refs, "wt .worktrees/t/N1; risk=no; attempts=0")
+        self.assertEqual(r.row("N1").refs, "wt .worktrees/t/N1; attempts=0")
 
     def test_node_branch_that_edits_graph_refused(self):
-        for name in ("graph.md", "history.md", "backlog.md"):
+        self.assertEqual(run.GRAPH_FILES, ("graph.md", "history.md", "backlog.md", "decisions.md"))
+        for name in ("graph.md", "history.md", "backlog.md", "decisions.md"):
             with self.subTest(name=name):
                 r = self.started()
                 r.commit(r.wt("N1"), {"done.txt": "x\n", f"{GRAPH_DIR}/{name}": "# edited by the node\n"})
@@ -425,30 +456,7 @@ class KeepTests(RunCase):
                 self.assertEqual(code, 1)
                 self.assertIn(f"the node branch changes {GRAPH_DIR}/{name}", out)
                 self.assertEqual(r.head(), head)
-                self.assertEqual(r.row("N1").refs, "wt .worktrees/t/N1; risk=no; attempts=0")
-
-    def test_risk_node_needs_a_review(self):
-        r = self.started(nodes={"N1": contract(files="`src/auth/login.py`"), "N2": contract()},
-                         files={"docs/agents/risk-paths.txt": "src/auth/**\n"})
-        sha = r.commit(r.wt("N1"), {"done.txt": "x\n", "src/auth/login.py": "x = 1\n"})
-        head = r.head()
-        code, out = r.cli("keep", "N1")
-        self.assertEqual(code, 1)
-        self.assertIn("risk path: one node review is required", out)
-        self.assertEqual(r.head(), head)
-        self.assertEqual(r.row("N1").refs, "wt .worktrees/t/N1; risk=yes; attempts=0")
-        code, out = r.cli("keep", "N1", "--review", "1 finding, fixed in the follow-up")
-        self.assertEqual(code, 0, out)
-        self.assertEqual(r.row("N1").refs, f"{sha}; acceptance pass; review: 1 finding, fixed in the follow-up")
-
-    def test_risk_is_recomputed_from_the_real_diff(self):
-        r = self.started(files={"docs/agents/risk-paths.txt": "src/auth/**\n"})
-        self.assertIn("risk=no", r.row("N1").refs)
-        r.commit(r.wt("N1"), {"done.txt": "x\n", "src/auth/session.py": "x = 1\n"})
-        code, out = r.cli("keep", "N1")
-        self.assertEqual(code, 1)
-        self.assertIn("risk path: one node review is required", out)
-        self.assertIn("src/auth/session.py", out)
+                self.assertEqual(r.row("N1").refs, "wt .worktrees/t/N1; attempts=0")
 
     def test_merged_tree_failure_when_the_work_branch_moved(self):
         r = self.started(nodes={"N1": contract(acceptance="`test -f done.txt && ! test -f poison.txt` → exit 0"),
@@ -460,22 +468,34 @@ class KeepTests(RunCase):
         self.assertIn("attempt 1 failed: acceptance exit 1", out)
         node = r.row("N1")
         self.assertEqual(node.state, "IN-PROGRESS")
-        self.assertEqual(node.refs, "wt .worktrees/t/N1; risk=no; attempts=1")
+        self.assertEqual(node.refs, "wt .worktrees/t/N1; attempts=1")
         self.assertEqual(r.subjects()[:2], ["work(N1): attempt 1 failed", "another node landed"])
         self.assertEqual(r.changed(), [GRAPH])
         self.assertFalse((r.root / "done.txt").exists())
         self.assertTrue((r.wt("N1") / "poison.txt").is_file())  # the merged tree was the one graded
         self.assertIn("work--N1", r.branches())
 
-    def test_merge_conflict_is_a_failed_attempt(self):
+    def test_merge_conflict_is_a_refusal_that_counts_no_attempt(self):
         r = self.started()
         r.commit(r.wt("N1"), {"done.txt": "node\n"})
         r.commit(r.root, {"done.txt": "work\n"}, "conflicting change")
+        before = self.snapshot(r), r.head("work--N1")
         code, out = r.cli("keep", "N1")
         self.assertEqual(code, 1)
-        self.assertIn("attempt 1 failed: merge conflict", out)
-        self.assertEqual(git(r.wt("N1"), "status", "--porcelain"), "")
-        self.assertIn("attempts=1", r.row("N1").refs)
+        self.assertIn("N1: merge conflict with work in done.txt", out)
+        self.assertIn("no attempt is counted", out)
+        self.assertIn("Merge work into work--N1 in the checkout .worktrees/t/N1", out)
+        self.assertIn("run keep again", out)
+        self.assertNotIn("attempt 1 failed", out)
+        self.assertEqual((self.snapshot(r), r.head("work--N1")), before)  # no commit, the node branch as it was
+        self.assertEqual(git(r.wt("N1"), "status", "--porcelain"), "")  # the merge was aborted
+        self.assertEqual(r.row("N1").refs, "wt .worktrees/t/N1; attempts=0")
+        # The controller merges in the checkout; keep then lands the node.
+        git(r.wt("N1"), "merge", "-q", "work", check=False)
+        r.commit(r.wt("N1"), {"done.txt": "merged\n"}, "merge work")
+        code, out = r.cli("keep", "N1")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(r.row("N1").state, "DONE")
 
     def test_zero_executed_tests_fails_the_attempt(self):
         r = self.started(
@@ -510,15 +530,21 @@ class KeepTests(RunCase):
             code, out = r.cli("keep", "N1")
             codes.append(code)
             self.assertEqual(r.row("N1").state, "IN-PROGRESS")
-            self.assertEqual(r.row("N1").refs, f"wt .worktrees/t/N1; risk=no; attempts={n}")
+            self.assertEqual(r.row("N1").refs, f"wt .worktrees/t/N1; attempts={n}")
             self.assertEqual(r.subjects()[0], f"work(N1): attempt {n} failed")
         code, out = r.cli("keep", "N1")
         self.assertEqual(codes + [code], [1, 1, 3])
         node = r.row("N1")
         self.assertEqual(node.state, "BLOCKED(3 attempts: acceptance exit 1)")
-        self.assertEqual(node.refs, "wt .worktrees/t/N1; risk=no; attempts=3")
+        self.assertEqual(node.refs, "wt .worktrees/t/N1; attempts=3")
         self.assertEqual(r.subjects()[0], "work(N1): attempt 3 failed")
-        self.assertEqual(r.changed(), [GRAPH])
+        self.assertEqual(r.changed(), [DECISIONS, GRAPH])  # the open row is in the same commit
+        self.assertEqual(r.ledger()[1:], [("D2", "N1 BLOCKED after 3 attempts: acceptance exit 1", "author",
+                                           BLOCK_REASON, "open")])
+        self.assertIn("decision D2 is open", out)
+        for gone in ("re-plan", "reopen", "split"):
+            self.assertNotIn(gone, out + r.text())
+        self.assertEqual(git(r.root, "status", "--porcelain"), "")
         self.assertIn("work--N1", r.branches())
         self.assertTrue((r.wt("N1") / "wrong.txt").is_file())
         self.assertEqual(r.head("work--N1^{/impl}")[:len(node_tip)], node_tip)  # no commit was deleted
@@ -576,6 +602,8 @@ class KeepTests(RunCase):
         r = self.started(rows=done + [row("N1")], nodes={"N1": contract()})
         tip = r.commit(r.wt("N1"), {"done.txt": "x\n"})
         hook = r.hook(r.root, "pre-commit", "#!/bin/sh\necho 'hook: the commit is refused' >&2\nexit 1\n")
+        pending = APPROVED + decision("D2", "not committed yet", state="open") + "\n"
+        (r.root / DECISIONS).write_text(pending, encoding="utf-8")
         before = self.snapshot(r), r.head("work--N1")
         code, out = r.cli("keep", "N1")
         self.assertNotEqual(code, 0, out)
@@ -585,9 +613,10 @@ class KeepTests(RunCase):
         self.assertEqual(git(r.root, "diff", "--cached", "--name-only"), "")
         self.assertFalse((r.root / "done.txt").exists())  # the work branch is back at its sha
         self.assertFalse((r.root / GRAPH_DIR / "history.md").exists())  # the archive pass is undone
+        self.assertEqual((r.root / DECISIONS).read_text(encoding="utf-8"), pending)  # the ledger is as it was
         node = r.row("N1")
         self.assertEqual(node.state, "IN-PROGRESS")
-        self.assertEqual(node.refs, "wt .worktrees/t/N1; risk=no; attempts=0")  # no attempt was counted
+        self.assertEqual(node.refs, "wt .worktrees/t/N1; attempts=0")  # no attempt was counted
         self.assertEqual(r.subjects()[0], "work(N1): start")
         self.assertTrue((r.wt("N1") / "done.txt").is_file())
         self.assertEqual(r.head("work--N1")[:len(tip)], tip)  # the node branch keeps every commit
@@ -596,7 +625,7 @@ class KeepTests(RunCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(r.row("N1").state, "DONE")
         self.assertEqual(r.subjects()[:2], ["work(N1): keep", "impl"])
-        self.assertEqual(r.changed(), [GRAPH, f"{GRAPH_DIR}/history.md"])
+        self.assertEqual(r.changed(), [DECISIONS, GRAPH, f"{GRAPH_DIR}/history.md"])
         self.assertEqual(git(r.root, "status", "--porcelain"), "")
 
     def test_rejected_push_is_reported_and_keep_is_done(self):
@@ -641,125 +670,10 @@ class KeepTests(RunCase):
         self.assertEqual(git(origin, "rev-parse", "work"), pushed)
 
 
-class ReopenTests(RunCase):
-    def blocked(self, **kw):
-        r = self.started(**kw)
-        self.tip = r.commit(r.wt("N1"), {"wrong.txt": "x\n"})
-        codes = [r.cli("keep", "N1")[0] for _ in range(3)]
-        self.assertEqual(codes, [1, 1, 3])
-        self.assertTrue(r.row("N1").state.startswith("BLOCKED("))
-        return r
-
-    def test_reopen_sets_the_node_in_progress_on_its_kept_branch(self):
-        r = self.blocked()
-        code, out = r.cli("reopen", "N1", "--reason", "split the parser from the writer")
-        self.assertEqual(code, 0, out)
-        node = r.row("N1")
-        self.assertEqual(node.state, "IN-PROGRESS")
-        self.assertEqual(node.refs, "wt .worktrees/t/N1; risk=no; attempts=0")
-        self.assertIn("N1 re-planned: split the parser from the writer", r.log_events())
-        self.assertEqual(r.subjects()[0], "work(N1): reopen")
-        self.assertEqual(r.changed(), [GRAPH])
-        self.assertEqual(git(r.root, "status", "--porcelain"), "")
-        self.assertIn("work--N1", r.branches())
-        self.assertTrue((r.wt("N1") / "wrong.txt").is_file())
-        self.assertEqual(r.head("work--N1^{/impl}")[:len(self.tip)], self.tip)  # nothing was deleted
-        self.assertEqual(wg.check(wg.load(r.graph)), [])
-        for line in ("node: N1", "state: IN-PROGRESS", "branch: work--N1", "worktree: .worktrees/t/N1"):
-            self.assertIn(line, out.splitlines())
-        # The reopened node runs again: three new attempts, then a keep that lands.
-        r.commit(r.wt("N1"), {"done.txt": "x\n"})
-        code, out = r.cli("keep", "N1")
-        self.assertEqual(code, 0, out)
-        self.assertEqual(r.row("N1").state, "DONE")
-
-    def test_reopen_recreates_a_missing_checkout_from_the_branch(self):
-        r = self.blocked()
-        tip = r.head("work--N1")
-        git(r.root, "worktree", "remove", "--force", str(r.wt("N1")))
-        self.assertFalse(r.wt("N1").exists())
-        code, out = r.cli("reopen", "N1", "--reason", "new plan")
-        self.assertEqual(code, 0, out)
-        self.assertTrue((r.wt("N1") / "wrong.txt").is_file())
-        self.assertEqual(git(r.wt("N1"), "branch", "--show-current"), "work--N1")
-        self.assertEqual(r.head("work--N1"), tip)
-        self.assertEqual(r.row("N1").state, "IN-PROGRESS")
-        self.assertIn("worktree: .worktrees/t/N1 (recreated from work--N1)", out.splitlines())
-
-    def test_reopen_recreates_a_checkout_deleted_by_hand(self):
-        r = self.blocked()
-        shutil.rmtree(r.wt("N1"))
-        code, out = r.cli("reopen", "N1", "--reason", "new plan")
-        self.assertEqual(code, 0, out)
-        self.assertTrue((r.wt("N1") / "wrong.txt").is_file())
-
-    def test_reopen_needs_a_blocked_node(self):
-        r = self.started()
-        before = self.snapshot(r)
-        code, out = r.cli("reopen", "N1", "--reason", "x")
-        self.assertEqual(code, 1)
-        self.assertIn("N1 is IN-PROGRESS, not BLOCKED", out)
-        self.assertEqual(self.snapshot(r), before)
-
-    def test_reopen_of_a_node_blocked_before_start_sets_it_todo(self):
-        r = self.repo()
-        origin = r.add_origin()
-        self.assertEqual(r.cli("block", "N1", "--reason", "needs the staging database")[0], 0)
-        before = self.snapshot(r)
-        code, out = r.cli("reopen", "N1", "--reason", "the database is there", "--dry-run")
-        self.assertEqual(code, 0, out)
-        self.assertIn("would: set N1 TODO with Refs `—`", out.splitlines())
-        self.assertEqual(self.snapshot(r), before)
-        code, out = r.cli("reopen", "N1", "--reason", "the database is there")
-        self.assertEqual(code, 0, out)
-        node = r.row("N1")
-        self.assertEqual(node.state, "TODO")
-        self.assertEqual(node.refs, "—")
-        self.assertIn("N1 re-planned: the database is there", r.log_events())
-        self.assertEqual(r.subjects()[0], "work(N1): reopen")
-        self.assertEqual(r.changed(), [GRAPH])
-        self.assertEqual(git(r.root, "status", "--porcelain"), "")
-        self.assertEqual(r.branches(), ["work"])
-        self.assertFalse(r.wt("N1").exists())
-        self.assertEqual(wg.check(wg.load(r.graph)), [])
-        for line in ("node: N1", "state: TODO", "refs: —", "log: N1 re-planned: the database is there",
-                     "push: origin work"):
-            self.assertIn(line, out.splitlines())
-        self.assertEqual(git(origin, "rev-parse", "work"), r.head())
-        # The node starts as a new node.
-        code, out = r.cli("start", "N1")
-        self.assertEqual(code, 0, out)
-        self.assertEqual(r.row("N1").state, "IN-PROGRESS")
-        self.assertEqual(r.row("N1").refs, "wt .worktrees/t/N1; risk=no; attempts=0")
-
-    def test_reopen_needs_a_reason(self):
-        r = self.blocked()
-        code, out = r.cli("reopen", "N1", "--reason", "  ")
-        self.assertEqual(code, 1)
-        self.assertIn("--reason needs a text", out)
-
-    def test_reopen_dry_run_changes_nothing(self):
-        r = self.blocked()
-        git(r.root, "worktree", "remove", "--force", str(r.wt("N1")))
-        before = self.snapshot(r)
-        code, out = r.cli("reopen", "N1", "--reason", "new plan", "--dry-run")
-        self.assertEqual(code, 0, out)
-        self.assertIn("would: git worktree add .worktrees/t/N1 work--N1", out.splitlines())
-        self.assertEqual(self.snapshot(r), before)
-
-    def test_reopen_is_in_the_help(self):
-        out = io.StringIO()
-        with redirect_stdout(out), self.assertRaises(SystemExit):
-            wg.main(["--help"])
-        self.assertIn("  reopen <graph.md> <id> --reason", out.getvalue())
-        self.assertIn("reopen", wg.__doc__)
-        out = io.StringIO()
-        with redirect_stdout(out), self.assertRaises(SystemExit):
-            wg.main(["reopen", "--help"])
-        self.assertIn("--reason", out.getvalue())
+DECIDE = ("decide", "cache by path", "--by", "author", "--reason", "the spec leaves it open")
 
 
-class BlockLogNeedTests(RunCase):
+class BlockLogTests(RunCase):
     def test_block_keeps_branch_and_worktree(self):
         r = self.started()
         code, out = r.cli("block", "N1", "--reason", "needs the staging database")
@@ -767,7 +681,10 @@ class BlockLogNeedTests(RunCase):
         self.assertEqual(r.row("N1").state, "BLOCKED(needs the staging database)")
         self.assertIn((TODAY, "N1: BLOCKED: needs the staging database"), wg.load(r.graph).log)
         self.assertEqual(r.subjects()[0], "work(N1): block")
-        self.assertEqual(r.changed(), [GRAPH])
+        self.assertEqual(r.changed(), [DECISIONS, GRAPH])  # the open row is in the same commit
+        self.assertEqual(r.ledger()[1:], [("D2", "N1 BLOCKED: needs the staging database", "author", BLOCK_REASON,
+                                           "open")])
+        self.assertIn("decision: D2 open", out.splitlines())
         self.assertIn("work--N1", r.branches())
         self.assertTrue(r.wt("N1").is_dir())
         self.assertEqual(wg.check(wg.load(r.graph)), [])
@@ -798,27 +715,10 @@ class BlockLogNeedTests(RunCase):
         self.assertEqual(r.cli("log", fits)[0], 0)
         self.assertEqual(wg.check(wg.load(r.graph)), [])
 
-    def test_need_creates_the_section_before_the_log(self):
-        r = self.repo()
-        code, out = r.cli("need", "approve the risk path list")
-        self.assertEqual(code, 0, out)
-        text = r.text()
-        self.assertIn(f"## Needs operator\n\n- {TODAY} approve the risk path list\n\n## Log\n", text)
-        self.assertLess(text.index("## Nodes"), text.index("## Needs operator"))
-        self.assertEqual(r.subjects()[0], "work: need")
-        code, out = r.cli("need", "second request")
-        self.assertEqual(code, 0, out)
-        self.assertIn(f"- {TODAY} approve the risk path list\n- {TODAY} second request\n\n## Log\n", r.text())
-        self.assertEqual(r.text().count("## Needs operator"), 1)
-        self.assertEqual(wg.check(wg.load(r.graph)), [])
-
     def test_each_graph_commit_is_pushed(self):
         r = self.started()
         origin = r.add_origin()
-        self.assertEqual(r.cli("keep", "N1", "--no-push")[0], 1)
-        self.assertEqual(r.cli("keep", "N1", "--no-push")[0], 1)
-        self.assertEqual(r.cli("keep", "N1", "--no-push")[0], 3)
-        for args in (("reopen", "N1", "--reason", "new plan"), ("log", "an entry"), ("need", "a request"),
+        for args in (("log", "an entry"), DECIDE, ("approve", "all", "--words", "yes"),
                      ("block", "N1", "--reason", "x")):
             with self.subTest(command=args[0]):
                 pushed = r.head()
@@ -826,25 +726,28 @@ class BlockLogNeedTests(RunCase):
                 self.assertEqual(code, 0, out)
                 self.assertNotEqual(r.head(), pushed)
                 self.assertIn("push: skipped (--no-push)", out.splitlines())
-                if args[0] != "reopen":  # one reopen: the node is IN-PROGRESS after it
-                    code, out = r.cli(*args)
-                    self.assertEqual(code, 0, out)
-                    self.assertEqual(git(origin, "rev-parse", "work"), r.head())
-                    self.assertIn("push: origin work", out.splitlines())
+                if args[0] == "approve":  # a second `approve all` needs a new proposed row
+                    self.assertEqual(r.cli(*DECIDE, "--no-push")[0], 0)
+                if args[0] == "block":  # a node is blocked one time
+                    args = ("block", "N2", "--reason", "x")
+                code, out = r.cli(*args)
+                self.assertEqual(code, 0, out)
+                self.assertEqual(git(origin, "rev-parse", "work"), r.head())
+                self.assertIn("push: origin work", out.splitlines())
 
     def test_rejected_push_is_not_an_error(self):
         r = self.started()
         origin = r.add_origin()
         r.hook(origin, "pre-receive", "#!/bin/sh\necho 'rejected by the server' >&2\nexit 1\n")
-        for args in (("log", "an entry"), ("need", "a request"), ("block", "N1", "--reason", "x"),
-                     ("reopen", "N1", "--reason", "new plan")):
+        for args in (("log", "an entry"), DECIDE, ("approve", "all", "--words", "yes"),
+                     ("block", "N1", "--reason", "x")):
             with self.subTest(command=args[0]):
                 head = r.head()
                 code, out = r.cli(*args)
                 self.assertEqual(code, 0, out)
                 self.assertNotEqual(r.head(), head)  # the command's own work is committed
                 self.assertTrue(any(line.startswith("push: FAILED ") for line in out.splitlines()), out)
-        self.assertEqual(r.row("N1").refs, "wt .worktrees/t/N1; risk=no; attempts=0")
+        self.assertEqual(r.row("N1").refs, "wt .worktrees/t/N1; attempts=0")
         self.assertEqual(git(origin, "branch", "--format=%(refname:short)"), "")
 
     def test_upstream_on_the_default_branch_pushes_the_work_branch_by_name(self):
@@ -852,8 +755,8 @@ class BlockLogNeedTests(RunCase):
         origin = r.add_origin()
         git(r.root, "push", "-q", "-u", "origin", "work:main")  # the upstream of `work` is origin main
         main = git(origin, "rev-parse", "main")
-        for args in (("start", "N1"), ("log", "an entry"), ("need", "a request"), ("block", "N1", "--reason", "x"),
-                     ("reopen", "N1", "--reason", "new plan")):
+        for args in (("start", "N1"), ("log", "an entry"), DECIDE, ("approve", "all", "--words", "yes"),
+                     ("block", "N1", "--reason", "x")):
             with self.subTest(command=args[0]):
                 code, out = r.cli(*args)
                 self.assertEqual(code, 0, out)
@@ -869,7 +772,8 @@ class BlockLogNeedTests(RunCase):
         git(r.root, "branch", "-m", "work", "main")
         git(r.root, "push", "-q", "-u", "origin", "main")
         main = git(origin, "rev-parse", "main")
-        for args in (("log", "an entry"), ("need", "a request"), ("block", "N1", "--reason", "x")):
+        for args in (("log", "an entry"), DECIDE, ("approve", "all", "--words", "yes"),
+                     ("block", "N1", "--reason", "x")):
             with self.subTest(command=args[0]):
                 code, out = r.cli(*args)
                 self.assertEqual(code, 0, out)
@@ -880,8 +784,11 @@ class BlockLogNeedTests(RunCase):
 
     def test_dry_run_changes_nothing(self):
         r = self.started()
+        self.assertEqual(r.cli(*DECIDE)[0], 0)
         before = self.snapshot(r)
-        for args in (("block", "N1", "--reason", "x"), ("log", "an entry"), ("need", "a request")):
+        for args in (("block", "N1", "--reason", "x"), ("log", "an entry"), DECIDE,
+                     ("decide", "x", "--by", "operator", "--reason", "y", "--replaces", "D2", "--words", "do it"),
+                     ("approve", "D2", "--words", "yes"), ("approve", "all", "--words", "yes")):
             code, out = r.cli(*args, "--dry-run")
             self.assertEqual(code, 0, out)
             self.assertTrue(out.strip())
@@ -890,22 +797,490 @@ class BlockLogNeedTests(RunCase):
     def test_invalid_graph_refused(self):
         r = self.repo(rows=[row("N1", "N9")], nodes={"N1": contract()})
         before = self.snapshot(r)
-        for args in (("block", "N1", "--reason", "x"), ("log", "an entry"), ("need", "a request"),
-                     ("keep", "N1"), ("brief", "N1", "--kind", "implement"), ("report",)):
+        for args in (("block", "N1", "--reason", "x"), ("log", "an entry"), DECIDE,
+                     ("approve", "all", "--words", "yes"), ("keep", "N1"), ("brief", "N1", "--kind", "implement"),
+                     ("brief", "--kind", "review"), ("report",)):
             code, out = r.cli(*args)
             self.assertEqual(code, 1, args)
             self.assertIn("the graph is not valid", out)
         self.assertEqual(self.snapshot(r), before)
 
 
+class DecideTests(RunCase):
+    def test_decide_appends_a_proposed_row_and_commits(self):
+        r = self.repo()
+        origin = r.add_origin()
+        code, out = r.cli("decide", "cache by | path\nnot by hash", "--by", "author", "--reason", "the spec\nleaves it open")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(r.ledger(), [
+            ("D1", "The design and the graph as pushed", "author", "—", f'approved {TODAY} "go"'),
+            ("D2", "cache by \\| path not by hash", "author", "the spec leaves it open", "proposed")])
+        self.assertIn(f"| D2 | {TODAY} | cache by \\| path not by hash | author |", (r.root / DECISIONS).read_text("utf-8"))
+        self.assertEqual(r.subjects()[0], "work: decide D2")
+        self.assertEqual(r.changed(), [DECISIONS])
+        self.assertEqual(git(r.root, "status", "--porcelain"), "")
+        self.assertEqual(git(origin, "rev-parse", "work"), r.head())
+        for line in ("decision: D2", "state: proposed", "push: origin work"):
+            self.assertIn(line, out.splitlines())
+        self.assertEqual(wg.check(wg.load(r.graph)), [])
+
+    def test_decide_creates_the_file(self):
+        r = self.repo(decisions=None)
+        code, out = r.cli("decide", "cache by path", "--by", "author", "--reason", "the spec leaves it open")
+        self.assertEqual(code, 0, out)
+        # The standard row D1 comes first: the new row is D2.
+        self.assertEqual((r.root / DECISIONS).read_text(encoding="utf-8"), ledger(
+            decision("D1", state="proposed"),
+            decision("D2", "cache by path", reason="the spec leaves it open", state="proposed")))
+        self.assertIn("decision: D2", out.splitlines())
+        self.assertEqual(r.changed(), [DECISIONS])
+        self.assertEqual(wg.check(wg.load(r.graph)), [])
+        for extra, state in ((("--open",), "open"), (("--words", "go"), f'approved {TODAY} "go"')):
+            with self.subTest(state=state):
+                r = self.repo(decisions=None)
+                code, out = r.cli("decide", "region eu", "--by", "operator", "--reason", "data law", *extra)
+                self.assertEqual(code, 0, out)
+                self.assertEqual([(d[0], d[1], d[4]) for d in r.ledger()],
+                                 [("D1", "The design and the graph as pushed", "proposed"), ("D2", "region eu", state)])
+                self.assertEqual(r.cli("start", "N1")[0], 1)  # D1 is not approved
+
+    def test_decide_open_and_approved_states(self):
+        r = self.repo()
+        code, out = r.cli("decide", "which region", "--by", "author", "--reason", "the spec names two", "--open")
+        self.assertEqual(code, 0, out)
+        code, out = r.cli("decide", "region eu", "--by", "operator", "--reason", "data law", "--words", 'use "eu" | only')
+        self.assertEqual(code, 0, out)
+        self.assertEqual([row_[4] for row_ in r.ledger()[1:]], ["open", f'approved {TODAY} "use "eu" \\| only"'])
+        self.assertIn(f'state: approved {TODAY} "use "eu" \\| only"', out.splitlines())
+        self.assertEqual(wg.check(wg.load(r.graph)), [])
+
+    def test_decide_replaces_a_row(self):
+        r = self.repo(decisions=ledger(decision("D1"), decision("D2", "cache by path", state="proposed")))
+        code, out = r.cli("decide", "cache by hash", "--by", "operator", "--reason", "faster", "--replaces", "D2")
+        self.assertEqual(code, 0, out)
+        self.assertEqual([(row_[0], row_[4]) for row_ in r.ledger()[1:]], [("D2", "replaced by D3"), ("D3", "proposed")])
+        self.assertIn("replaces: D2", out.splitlines())
+        self.assertEqual(len(r.subjects()), 2)  # one commit
+        self.assertEqual(wg.check(wg.load(r.graph)), [])
+        # Ids are never reused: the next row is D4.
+        self.assertIn("decision: D4", r.cli("decide", "x", "--by", "author", "--reason", "y")[1].splitlines())
+
+    def test_decide_refusals(self):
+        r = self.repo(decisions=ledger(decision("D1"), decision("D2", "old", state="replaced by D3"),
+                                       decision("D3", "new")))
+        before = self.snapshot(r)
+        base = ("decide", "x", "--by", "author", "--reason", "y")
+        for args, message in (
+                ((*base, "--words", "yes"), "--words needs --by operator"),
+                (("decide", "x", "--by", "operator", "--reason", "y", "--open", "--words", "yes"),
+                 "--open and --words exclude each other"),
+                (("decide", "x", "--by", "operator", "--reason", "y", "--words", "  "), "--words needs the operator's words"),
+                (("decide", "  ", "--by", "author", "--reason", "y"), "decide needs a decision"),
+                (("decide", "x", "--by", "author", "--reason", " "), "--reason needs a text"),
+                ((*base, "--replaces", "D9"), "D9: no such row"),
+                ((*base, "--replaces", "D1"), "D1 is never replaced: correct the design, then approve D1"),
+                ((*base, "--replaces", "D1", "--dry-run"), "D1 is never replaced"),
+                ((*base, "--replaces", "D2"), "D2 is replaced already (replaced by D3)")):
+            with self.subTest(message=message):
+                code, out = r.cli(*args)
+                self.assertEqual(code, 1, out)
+                self.assertIn(message, out)
+                self.assertEqual(self.snapshot(r), before)
+
+    def test_decide_refuses_an_invalid_ledger(self):
+        r = self.repo(decisions=ledger(decision("D1", by="lead")))
+        code, out = r.cli(*DECIDE)
+        self.assertEqual(code, 1)
+        self.assertIn("decisions.md: D1: By lead is not operator or author", out)
+        self.assertIn("the graph is not valid", out)
+
+
+class ApproveTests(RunCase):
+    def waiting(self):
+        return self.repo(decisions=ledger(
+            decision("D1", state="proposed"), decision("D2", "cache by path", state="proposed"),
+            decision("D3", "N1 BLOCKED: x", state="open"), decision("D4", "old", state="replaced by D5"),
+            decision("D5", "new", by="operator")))
+
+    def test_approve_ids(self):
+        r = self.waiting()
+        code, out = r.cli("approve", "D2", "D3", "--words", 'yes, "go" | both')
+        self.assertEqual(code, 0, out)
+        state = f'approved {TODAY} "yes, "go" \\| both"'
+        self.assertEqual([row_[4] for row_ in r.ledger()], ["proposed", state, state, "replaced by D5",
+                                                           f'approved {TODAY} "go"'])
+        self.assertEqual(r.subjects()[:2], ["work: approve D2, D3", "init"])
+        self.assertEqual(r.changed(), [DECISIONS])
+        self.assertEqual(git(r.root, "status", "--porcelain"), "")
+        self.assertIn("approved: D2, D3", out.splitlines())
+        self.assertEqual(wg.check(wg.load(r.graph)), [])
+
+    def test_gate_1_d1_is_approved_with_or_after_every_proposed_row(self):
+        def waiting():
+            return self.repo(decisions=ledger(
+                decision("D1", state="proposed"), decision("D2", "cache by path", state="proposed"),
+                decision("D3", "which region", state="open"), decision("D4", "names", state="proposed")))
+
+        r = waiting()
+        before = self.snapshot(r)
+        for args in (("approve", "D1", "--words", "yes"), ("approve", "D2", "D1", "--words", "yes"),
+                     ("approve", "D1", "--words", "yes", "--dry-run")):
+            code, out = r.cli(*args)
+            self.assertEqual(code, 1, out)
+            waits = "D2, D4" if "D2" not in args else "D4"
+            self.assertIn(f"Gate 1: D1 is approved with or after every proposed row; {waits} wait", out)
+            self.assertNotIn("D3", out)  # an open row does not stop the approval of D1
+            self.assertEqual(self.snapshot(r), before)
+        self.assertEqual(r.cli("start", "N1")[0], 1)
+        # In the same call as every other proposed row.
+        code, out = r.cli("approve", "D4", "D1", "D2", "--words", "yes")
+        self.assertEqual(code, 0, out)
+        self.assertEqual([row_[4].split()[0] for row_ in r.ledger()], ["approved", "approved", "open", "approved"])
+        self.assertEqual(r.cli("start", "N1")[0], 0)
+        # After every other proposed row.
+        r = waiting()
+        self.assertEqual(r.cli("approve", "D2", "D4", "--words", "yes")[0], 0)
+        code, out = r.cli("approve", "D1", "--words", "yes")
+        self.assertEqual(code, 0, out)
+        # `all` passes by definition.
+        r = waiting()
+        code, out = r.cli("approve", "all", "--words", "yes")
+        self.assertEqual(code, 0, out)
+        self.assertIn("approved: D1, D2, D4", out.splitlines())
+
+    def test_approve_all_is_every_proposed_row(self):
+        r = self.waiting()
+        code, out = r.cli("approve", "all", "--words", "approved")
+        self.assertEqual(code, 0, out)
+        state = f'approved {TODAY} "approved"'
+        self.assertEqual([row_[4] for row_ in r.ledger()][:3], [state, state, "open"])  # not the open row
+        self.assertIn("approved: D1, D2", out.splitlines())
+        self.assertEqual(len(r.subjects()), 2)  # one commit
+
+    def test_approve_refusals(self):
+        r = self.waiting()
+        before = self.snapshot(r)
+        for args, message in ((("approve", "D9", "--words", "yes"), "D9: no such row"),
+                              (("approve", "D1", "D5", "--words", "yes"), "D5 is approved already"),
+                              (("approve", "D4", "--words", "yes"), "D4 is replaced by D5"),
+                              (("approve", "D1", "--words", "  "), "--words needs the operator's words"),
+                              (("approve", "all", "D1", "--words", "yes"), "`all` stands alone")):
+            with self.subTest(message=message):
+                code, out = r.cli(*args)
+                self.assertEqual(code, 1, out)
+                self.assertIn(message, out)
+                self.assertEqual(self.snapshot(r), before)
+        r = self.repo()
+        code, out = r.cli("approve", "all", "--words", "yes")
+        self.assertEqual(code, 1)
+        self.assertIn("no proposed row", out)
+        r = self.repo(decisions=None)
+        code, out = r.cli("approve", "D1", "--words", "yes")
+        self.assertEqual(code, 1)
+        self.assertIn(f"{DECISIONS} does not exist", out)
+
+
+class SafeWriteTests(RunCase):
+    """No command commits a graph or a ledger that `check` refuses."""
+
+    HARD = "a | b (c) `d"
+
+    def padded(self, length, state="TODO", refs="—"):
+        """A repo whose N1 row has `length` characters after start (IN-PROGRESS, attempts=0)."""
+        def line(pad, state_, refs_):
+            return f"| N1 | {'x' * pad} | — | {state_} | implementation | {refs_} |"
+        pad = length - len(line(0, "IN-PROGRESS", "wt .worktrees/t/N1; attempts=0"))
+        return self.repo(rows=[line(pad, state, refs)], nodes={"N1": contract()})
+
+    def valid(self, r):
+        self.assertEqual(wg.check(wg.load(r.graph)), [])
+        self.assertEqual(git(r.root, "status", "--porcelain"), "")
+
+    def test_decide_with_backticks_pipes_and_parentheses(self):
+        r = self.repo()
+        code, out = r.cli("decide", "use the `x flag", "--by", "operator", "--reason", self.HARD,
+                          "--words", "yes ``do` (it) | now")
+        self.assertEqual(code, 0, out)
+        self.valid(r)
+        self.assertEqual(r.ledger()[1], ("D2", "use the 'x flag", "operator", "a \\| b (c) 'd",
+                                         f'approved {TODAY} "yes \'\'do\' (it) \\| now"'))
+        code, out = r.cli("decide", "keep `a | b` and ``c ` d``", "--by", "author", "--reason", "(x)")
+        self.assertEqual(code, 0, out)
+        self.valid(r)
+        self.assertEqual(r.ledger()[2][1], "keep `a \\| b` and ``c ` d``")  # closed code spans stay
+        code, out = r.cli("approve", "D3", "--words", "ok `then")
+        self.assertEqual(code, 0, out)
+        self.valid(r)
+        self.assertEqual(r.ledger()[2][4], f'approved {TODAY} "ok \'then"')
+
+    def test_block_with_backticks_pipes_and_parentheses(self):
+        r = self.repo(rows=[row("N1"), row("N2", "N1"), row("N3", "N2")],
+                      nodes={"N1": contract(), "N2": contract(), "N3": contract()})
+        code, out = r.cli("block", "N1", "--reason", self.HARD)
+        self.assertEqual(code, 0, out)
+        self.valid(r)
+        self.assertEqual([n.id for n in wg.load(r.graph).rows], ["N1", "N2", "N3"])
+        self.assertEqual(r.row("N1").state, "BLOCKED(a \\| b (c) 'd)")
+        self.assertIn("N1: BLOCKED: a \\| b (c) 'd", r.log_events())
+        self.assertEqual(r.ledger()[1][1], "N1 BLOCKED: a \\| b (c) 'd")
+
+    def test_log_with_an_open_code_span(self):
+        r = self.repo()
+        code, out = r.cli("log", "ran `make test | tee; then (stopped")
+        self.assertEqual(code, 0, out)
+        self.valid(r)
+        self.assertIn("ran 'make test \\| tee; then (stopped", r.log_events())
+
+    def test_a_result_that_check_refuses_is_not_written(self):
+        # The sanitising is switched off: the shared save path is then the guard.
+        raw = mock.patch.object(run, "cell", lambda text: " ".join(text.split()))
+        r = self.started()
+        before = self.snapshot(r), (r.root / DECISIONS).read_bytes()
+        with raw:
+            for args, defect in ((("decide", "use the `x flag", "--by", "author", "--reason", "y"),
+                                  "decisions.md: malformed row"),
+                                 (("block", "N1", "--reason", "a | b"), "graph.md: malformed node row")):
+                with self.subTest(command=args[0]):
+                    code, out = r.cli(*args)
+                    self.assertEqual(code, 1, out)
+                    self.assertIn(defect, out)
+                    self.assertIn(f"{args[0]}: the result is not a valid graph; nothing is written", out)
+                    self.assertEqual((self.snapshot(r), (r.root / DECISIONS).read_bytes()), before)
+
+    def test_an_old_log_entry_is_a_note_not_a_refusal(self):
+        old = (dt.date.today() - dt.timedelta(days=wg.LOG_WINDOW_DAYS + 5)).isoformat()
+        r = self.repo(log=[(old, "Graph created.")])
+        code, out = r.cli("log", "an entry")
+        self.assertEqual(code, 0, out)
+        self.assertIn("run archive and commit it", out)
+        self.assertEqual(r.subjects()[0], "work: log")
+
+    def test_third_failure_always_blocks_a_row_near_the_cap(self):
+        for length, state in ((580, None), (590, "BLOCKED(3 attempts)"), (wg.ROW_CAP, "BLOCKED(3)")):
+            with self.subTest(length=length):
+                r = self.padded(length)
+                self.assertEqual(r.cli("start", "N1")[0], 0)
+                self.assertEqual(len(r.row("N1").line), length)
+                r.commit(r.wt("N1"), {"wrong.txt": "x\n"})
+                self.assertEqual([r.cli("keep", "N1")[0] for _ in range(3)], [1, 1, 3])
+                node = r.row("N1")
+                self.assertLessEqual(len(node.line), wg.ROW_CAP)
+                self.assertEqual(node.refs, "wt .worktrees/t/N1; attempts=3")
+                if state is None:
+                    self.assertRegex(node.state, r"^BLOCKED\(3 attempts: accept.*…\)$")
+                    self.assertEqual(len(node.line), wg.ROW_CAP)
+                else:
+                    self.assertEqual(node.state, state)
+                self.assertEqual(r.ledger()[1][1], "N1 BLOCKED after 3 attempts: acceptance exit 1")
+                self.valid(r)
+                code, out = r.cli("keep", "N1")
+                self.assertEqual(code, 1)
+                self.assertIn("not IN-PROGRESS", out)
+
+    def test_block_cuts_a_long_reason_in_the_state_cell(self):
+        reason = "the staging database `db-7` (eu) is gone | " + "y" * 400
+        clean = run.cell(reason)
+        for length, started in ((300, True), (590, True), (590, False)):
+            with self.subTest(length=length, started=started):
+                r = self.padded(length)
+                if started:
+                    self.assertEqual(r.cli("start", "N1")[0], 0)
+                code, out = r.cli("block", "N1", "--reason", reason)
+                self.assertEqual(code, 0, out)
+                node = r.row("N1")
+                self.assertLessEqual(len(node.line), wg.ROW_CAP)
+                self.assertRegex(node.state, r"^BLOCKED\(.*…\)$")
+                self.assertIn(f"state: {node.state}", out.splitlines())
+                self.assertEqual(r.ledger()[1][1], f"N1 BLOCKED: {clean}")  # the full reason
+                self.assertTrue(any(e.startswith("N1: BLOCKED: the staging database") for e in r.log_events()))
+                self.valid(r)
+
+    def test_block_without_room_for_the_state_is_refused(self):
+        r = self.padded(wg.ROW_CAP + len("IN-PROGRESS") + len("wt .worktrees/t/N1; attempts=0") - len("TODO") - 1)
+        self.assertEqual(len(r.row("N1").line), wg.ROW_CAP)
+        before = self.snapshot(r)
+        code, out = r.cli("block", "N1", "--reason", "x")
+        self.assertEqual(code, 1)
+        self.assertIn("the row would exceed 600 characters", out)
+        self.assertEqual(self.snapshot(r), before)
+
+    def test_start_keeps_the_attempt_count(self):
+        r = self.repo(rows=[row("N1", refs="wt .worktrees/old/N1; attempts=2"), row("N2", "N1")])
+        code, out = r.cli("start", "N1")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(r.row("N1").refs, "wt .worktrees/t/N1; attempts=2")
+        r.commit(r.wt("N1"), {"wrong.txt": "x\n"})
+        code, out = r.cli("keep", "N1")
+        self.assertEqual(code, 3, out)  # the one attempt that was left
+        self.assertEqual(r.row("N1").state, "BLOCKED(3 attempts: acceptance exit 1)")
+
+    def test_start_refuses_a_node_that_used_its_attempts(self):
+        for refs in ("wt .worktrees/t/N1; attempts=3", "attempts=4"):
+            with self.subTest(refs=refs):
+                r = self.repo(rows=[row("N1", refs=refs), row("N2", "N1")])
+                before = self.snapshot(r)
+                for args in (("start", "N1"), ("start", "N1", "--dry-run")):
+                    code, out = r.cli(*args)
+                    self.assertEqual(code, 1, out)
+                    self.assertIn("N1 has used its 3 attempts; it cannot start again", out)
+                self.assertEqual(self.snapshot(r), before)
+                self.assertFalse(r.wt("N1").exists())
+
+
+class CommitFailureTests(RunCase):
+    """A commit that fails leaves every file as it was before the command, and nothing staged."""
+
+    HOOK = "#!/bin/sh\necho 'hook: the commit is refused' >&2\nexit 1\n"
+
+    def state(self, r):
+        # The work branch, the graph files, the index and the working tree. (keep merges the work
+        # branch into the node branch before it grades: the node branch is not part of this state.)
+        path = r.root / DECISIONS
+        return (r.head(), r.text(), path.read_bytes() if path.is_file() else None,
+                git(r.root, "diff", "--cached", "--name-only"), git(r.root, "status", "--porcelain"), r.branches())
+
+    def two_failed(self):
+        r = self.started(decisions=ledger(decision("D1"), decision("D2", "cache by path", state="proposed")))
+        r.commit(r.wt("N1"), {"wrong.txt": "x\n"})
+        self.assertEqual([r.cli("keep", "N1")[0] for _ in range(2)], [1, 1])
+        return r
+
+    def test_each_command_puts_its_files_back(self):
+        r = self.two_failed()
+        hook = r.hook(r.root, "pre-commit", self.HOOK)
+        before = self.state(r)
+        for args in (("log", "an entry"), DECIDE, ("approve", "D2", "--words", "yes"),
+                     ("block", "N1", "--reason", "x"), ("keep", "N1")):
+            with self.subTest(command=args[0]):
+                code, out = r.cli(*args)
+                self.assertEqual(code, 1, out)
+                self.assertIn("the commit failed", out)
+                self.assertIn("hook: the commit is refused", out)
+                self.assertIn("nothing is committed", out)
+                self.assertEqual(self.state(r), before)
+        self.assertIn("no attempt is counted", out)  # the third failed keep
+        self.assertEqual(r.row("N1").refs, "wt .worktrees/t/N1; attempts=2")
+        self.assertEqual(r.row("N1").state, "IN-PROGRESS")
+        hook.unlink()
+        self.assertEqual(r.cli("keep", "N1")[0], 3)
+        self.assertEqual(r.changed(), [DECISIONS, GRAPH])
+
+    def test_a_ledger_that_decide_would_create_is_removed(self):
+        r = self.repo(decisions=None)
+        r.hook(r.root, "pre-commit", self.HOOK)
+        before = self.snapshot(r)
+        for args in (DECIDE, ("block", "N1", "--reason", "x")):
+            code, out = r.cli(*args)
+            self.assertEqual(code, 1, out)
+            self.assertIn("the commit failed", out)
+            self.assertFalse((r.root / DECISIONS).exists())
+            self.assertEqual(git(r.root, "diff", "--cached", "--name-only"), "")
+            self.assertEqual(self.snapshot(r), before)
+
+
+class LedgerGuardTests(RunCase):
+    def test_block_refuses_a_node_that_is_blocked(self):
+        r = self.started()
+        self.assertEqual(r.cli("block", "N1", "--reason", "needs the staging database")[0], 0)
+        before = self.snapshot(r)
+        for args in (("block", "N1", "--reason", "again"), ("block", "N1", "--reason", "again", "--dry-run")):
+            code, out = r.cli(*args)
+            self.assertEqual(code, 1, out)
+            self.assertIn("N1 is BLOCKED(needs the staging database) already", out)
+            self.assertEqual(self.snapshot(r), before)
+        self.assertEqual([d[4] for d in r.ledger()].count("open"), 1)
+        # A node that the third failure blocked.
+        r = self.started()
+        r.commit(r.wt("N1"), {"wrong.txt": "x\n"})
+        self.assertEqual([r.cli("keep", "N1")[0] for _ in range(3)], [1, 1, 3])
+        code, out = r.cli("block", "N1", "--reason", "again")
+        self.assertEqual(code, 1, out)
+        self.assertIn("N1 is BLOCKED(3 attempts: acceptance exit 1) already", out)
+        self.assertEqual([d[4] for d in r.ledger()].count("open"), 1)
+
+    MESSAGE = "decisions.md has uncommitted changes; commit or discard them first"
+
+    def dirty(self, kind):
+        r = self.repo(decisions=None if kind == "untracked" else ledger(
+            decision("D1"), decision("D2", "cache by path", state="proposed")))
+        text = ledger(decision("D1"), decision("D2", "cache by path", state="proposed"),
+                      decision("D3", "by hand", state="proposed"))
+        (r.root / DECISIONS).write_text(text, encoding="utf-8")
+        if kind == "staged":
+            git(r.root, "add", "--", DECISIONS)
+        return r
+
+    def test_decide_approve_and_block_refuse_a_ledger_with_uncommitted_changes(self):
+        for kind in ("unstaged", "staged", "untracked"):
+            r = self.dirty(kind)
+            before = self.snapshot(r), (r.root / DECISIONS).read_bytes()
+            for args in (DECIDE, (*DECIDE, "--dry-run"), ("approve", "D2", "--words", "yes"),
+                         ("approve", "all", "--words", "yes"), ("block", "N1", "--reason", "x")):
+                with self.subTest(kind=kind, command=args[0]):
+                    code, out = r.cli(*args)
+                    self.assertEqual(code, 1, out)
+                    self.assertIn(self.MESSAGE, out)
+                    self.assertEqual((self.snapshot(r), (r.root / DECISIONS).read_bytes()), before)
+            self.assertEqual(r.cli("log", "an entry")[0], 0)  # a command that leaves the ledger alone runs
+
+    def test_third_failure_refuses_a_ledger_with_uncommitted_changes(self):
+        r = self.started()
+        r.commit(r.wt("N1"), {"wrong.txt": "x\n"})
+        self.assertEqual([r.cli("keep", "N1")[0] for _ in range(2)], [1, 1])
+        (r.root / DECISIONS).write_text(APPROVED + decision("D2", "by hand", state="proposed") + "\n", encoding="utf-8")
+        head = r.head()
+        code, out = r.cli("keep", "N1")
+        self.assertEqual(code, 1, out)
+        self.assertIn(self.MESSAGE, out)
+        self.assertIn("no attempt is counted", out)
+        self.assertEqual(r.head(), head)
+        self.assertEqual(r.row("N1").refs, "wt .worktrees/t/N1; attempts=2")
+        r.commit(r.root, {}, "the ledger")
+        self.assertEqual(r.cli("keep", "N1")[0], 3)
+        self.assertEqual([d[0] for d in r.ledger()], ["D1", "D2", "D3"])
+
+
+class ParserTests(RunCase):
+    """Removed commands and flags are not accepted."""
+
+    def test_removed_commands_and_flags_are_rejected(self):
+        r = self.repo()
+        before = self.snapshot(r)
+        for args in (("reopen", "N1", "--reason", "x"), ("need", "a request"),
+                     ("start", "N1", "--green-at-base", "x"), ("keep", "N1", "--review", "x"),
+                     ("brief", "N1", "--kind", "followup"), ("brief", "--kind", "review", "--since", "HEAD"),
+                     ("brief", "--kind", "review", "--findings", "f.md"),
+                     ("decide", "x", "--by", "lead", "--reason", "y"), ("decide", "x", "--by", "author"),
+                     ("approve", "D1")):
+            with self.subTest(args=args):
+                err = io.StringIO()
+                with redirect_stderr(err), self.assertRaises(SystemExit) as raised:
+                    r.cli(*args)
+                self.assertEqual(raised.exception.code, 2)
+                self.assertEqual(self.snapshot(r), before)
+        self.assertEqual(sorted(run.COMMANDS), ["approve", "block", "brief", "decide", "keep", "log", "report", "start"])
+        for gone in ("reopen", "need <", "green-at-base", "--review", "followup", "risk", "re-plan", "Needs operator",
+                     "Operator decisions"):
+            self.assertNotIn(gone, run.__doc__ + run.USAGE + wg.__doc__)
+
+
+PROBES = ("probe:",
+          "- Every entry point that reaches the changed code.",
+          "- The state left when a write fails partway.",
+          "- Which component owns each piece of state the change touches.",
+          "- Malformed input at each boundary the change adds.",
+          "- The seams with recently merged work.")
+
+
 class BriefTests(RunCase):
-    def two_nodes(self):
+    def two_nodes(self, **kw):
         r = self.repo(
             rows=[row("N1", state="DONE", refs="abc1234"), row("N2", "N1")],
             nodes={"N1": contract(produces="`parse(path)`"),
                    "N2": contract(files="`src/b.py`", consumes="`parse` (N1)")},
             files={"REVIEW.md": "# Review rules\n",
-                   "docs/agents/profile.md": "- **keep-check:** `cargo check --workspace`\n"})
+                   "docs/agents/profile.md": "- **keep-check:** `cargo check --workspace`\n- **floor:** `make floor`\n"},
+            **kw)
         self.assertEqual(r.cli("start", "N2")[0], 0)
         return r
 
@@ -914,7 +1289,9 @@ class BriefTests(RunCase):
         code, out = r.cli("brief", "N2", "--kind", "implement")
         self.assertEqual(code, 0, out)
         lines = out.splitlines()
-        for line in (f"node: {GRAPH_DIR}/nodes/N2.md",
+        for line in ("brief: implement N2 — Node N2",
+                     f"repo: {r.root}",
+                     f"node: {GRAPH_DIR}/nodes/N2.md",
                      f"graph: {GRAPH} (read the header)",
                      f"consumes from N1: {GRAPH_DIR}/nodes/N1.md",
                      f"checkout: {r.wt('N2')}",
@@ -925,75 +1302,32 @@ class BriefTests(RunCase):
             self.assertIn(line, lines)
         self.assertNotIn("## Plan", out)  # pointers, not pasted content
         self.assertNotIn("Find defects", out)
+        self.assertNotIn("risk", out)
+        self.assertFalse(any(line.startswith(("severity:", "floor:", "diff:")) for line in lines), out)
 
-    def test_implement_brief_has_the_rules_and_the_output_contract(self):
+    def test_implement_brief_has_the_rules_the_probes_and_the_output_contract(self):
         r = self.two_nodes()
         code, out = r.cli("brief", "N2", "--kind", "implement")
         self.assertEqual(code, 0, out)
         lines = out.splitlines()
-        for line in ("risk: no",
-                     "rules:",
-                     "- Check the contract's Premises against the live code first.",
-                     "- Work test-first. Report the red output, then the green output.",
-                     "- No stubs, no TODOs, no fake implementations.",
-                     "- Do not edit graph.md, history.md or backlog.md.",
-                     "- Change no dependency and no lockfile unless the contract names it.",
-                     "- Start no agent.",
-                     "report:",
-                     "- status",
-                     "- commits",
-                     "- the Acceptance output",
-                     "- each finding with its file and line"):
-            self.assertIn(line, lines)
-        self.assertFalse(any("checkbox plan" in line for line in lines), out)
-        self.assertLess(lines.index("rules:"), lines.index("report:"))
-
-    def test_implement_brief_of_a_risk_node_asks_for_the_plan_first(self):
-        r = self.repo(nodes={"N1": contract(files="`src/auth/login.py`"), "N2": contract()},
-                      files={"docs/agents/risk-paths.txt": "src/auth/**\n"})
-        code, out = r.cli("brief", "N1", "--kind", "implement")  # before start: the class comes from Files
-        self.assertEqual(code, 0, out)
-        self.assertIn("risk: yes", out.splitlines())
-        self.assertEqual(r.cli("start", "N1")[0], 0)
-        code, out = r.cli("brief", "N1", "--kind", "implement")
-        self.assertEqual(code, 0, out)
-        lines = out.splitlines()
-        self.assertIn("risk: yes", lines)
-        plan = "- Risk node: write the checkbox plan under `## Plan` in the node file first."
-        self.assertEqual(lines[lines.index("rules:") + 1], plan)
-        for kind in ("review",):
-            self.assertNotIn(plan, r.cli("brief", "N1", "--kind", kind)[1].splitlines())
-
-    def test_review_brief_has_the_fixed_lines(self):
-        r = self.two_nodes()
-        code, out = r.cli("brief", "N2", "--kind", "review")
-        self.assertEqual(code, 0, out)
-        for line in ("- Find defects. Do not approve.",
-                     "- Each finding has a file and a line, the failure it causes, and evidence.",
-                     "- Start no agent.",
-                     "- Run no mutation test unless the contract asks for one."):
-            self.assertIn(line, out.splitlines())
-        self.assertIn(f"node: {GRAPH_DIR}/nodes/N2.md", out.splitlines())
-
-    def test_followup_brief(self):
-        r = self.two_nodes()
-        since = git(r.wt("N2"), "rev-parse", "--short", "HEAD")
-        findings = r.tmp / "findings.md"
-        findings.write_text("1. src/b.py:3 off by one\n2. src/b.py:9 no test\n", encoding="utf-8")
-        code, out = r.cli("brief", "N2", "--kind", "followup", "--since", since, "--findings", str(findings))
-        self.assertEqual(code, 0, out)
-        self.assertIn("1. src/b.py:3 off by one\n2. src/b.py:9 no test\n", out)
-        for line in (f"diff: git -C {r.wt('N2')} diff {since}..HEAD",
-                     "- Report each finding as closed or not closed.",
-                     "- A new finding is valid only in code the remediation added.",
-                     "- Start no agent."):
-            self.assertIn(line, out.splitlines())
-
-    def test_followup_needs_since_and_findings(self):
-        r = self.two_nodes()
-        code, out = r.cli("brief", "N2", "--kind", "followup")
-        self.assertEqual(code, 1)
-        self.assertIn("followup needs --since <sha> and --findings <file>", out)
+        rules = ["- Check the contract's Premises against the live code first.",
+                 "- Work test-first. Keep the failing output and the passing output.",
+                 "- Run the node's Acceptance yourself before you report.",
+                 "- Run only the checks that cover the files you touched, not the full floor.",
+                 "- No stubs, no TODOs, no fake implementations.",
+                 "- Do not edit graph.md, history.md, backlog.md, decisions.md or the node's contract.",
+                 "- Change no dependency and no lockfile unless the contract names it.",
+                 "- Start no agent.",
+                 "- A defect that does not stop the Acceptance is reported, not fixed: no new scope."]
+        at = lines.index("rules:")
+        self.assertEqual(lines[at:at + len(rules) + 1], ["rules:", *rules])
+        at = lines.index("probe:")
+        self.assertEqual(tuple(lines[at:at + len(PROBES)]), PROBES)
+        at = lines.index("report:")
+        self.assertEqual(lines[at:], ["report:", "- status", "- commits", "- the Acceptance output",
+                                      "- each finding with its file and line"])
+        self.assertLess(lines.index("rules:"), lines.index("probe:"))
+        self.assertLess(lines.index("probe:"), lines.index("report:"))
 
     def test_brief_of_a_node_that_is_not_started(self):
         r = self.repo()
@@ -1003,6 +1337,91 @@ class BriefTests(RunCase):
         self.assertFalse(any(line.startswith("review rules:") or line.startswith("keep-check:")
                              for line in out.splitlines()))
 
+    def test_kind_and_id_must_fit(self):
+        r = self.two_nodes()
+        code, out = r.cli("brief", "--kind", "implement")
+        self.assertEqual(code, 1)
+        self.assertIn("brief: implement needs a node id", out)
+        code, out = r.cli("brief", "N2", "--kind", "review")
+        self.assertEqual(code, 1)
+        self.assertIn("brief: review takes no node id: it covers the whole branch", out)
+
+    def reviewed(self):
+        r = self.two_nodes()
+        r.graph.write_text(r.text().replace("**Authority:** spec.md", "**Authority:** spec.md, `docs/design.md`"),
+                           encoding="utf-8")
+        r.commit(r.root, {"docs/design.md": "# design\n"}, "design")
+        git(r.root, "branch", "main", "HEAD~1")
+        r.commit(r.root, {"src/a.py": "x = 1\n"}, "more work")
+        return r
+
+    def test_review_brief_is_pointers_for_the_whole_branch(self):
+        r = self.reviewed()
+        base = git(r.root, "rev-parse", "--short", "main")
+        code, out = r.cli("brief", "--kind", "review")
+        self.assertEqual(code, 0, out)
+        lines = out.splitlines()
+        for line in ("brief: review — the branch work",
+                     f"repo: {r.root}",
+                     f"graph: {GRAPH} (read the header)",
+                     "spec: spec.md",
+                     "spec: docs/design.md",
+                     f"decisions: {DECISIONS}",
+                     "review rules: REVIEW.md",
+                     f"diff: git -C {r.root} diff {base}..HEAD",
+                     "floor: `make floor`"):
+            self.assertIn(line, lines)
+        self.assertFalse(any(line.startswith(("node:", "acceptance:", "checkout:", "keep-check:", "report:"))
+                             for line in lines), out)
+        self.assertNotIn("# design", out)  # pointers, not pasted content
+
+    def test_review_brief_has_the_severity_scale_the_rules_and_the_probes(self):
+        r = self.reviewed()
+        code, out = r.cli("brief", "--kind", "review")
+        self.assertEqual(code, 0, out)
+        lines = out.splitlines()
+        fixed = ["severity:",
+                 "- high: a wrong result; lost data; a leaked secret or leaked data; a blocked rollback; "
+                 "a behaviour the approved design requires that is missing or wrong.",
+                 "- medium: a real defect that is none of these.",
+                 "- low: text, names, style, test strength, spec wording.",
+                 "rules:",
+                 "- Find defects. Do not approve.",
+                 "- Give each finding its location (file:line), the failure it causes, the evidence and a proposed "
+                 "severity.",
+                 "- Start no agent.",
+                 "- Run no mutation test.",
+                 "- Do not attack the test harness.",
+                 "- The design and the contracts are frozen: report a mismatch, do not propose a rewrite of them.",
+                 *PROBES]
+        at = lines.index("severity:")
+        self.assertEqual(lines[at:], fixed)
+
+    def test_review_brief_range_uses_the_default_branch_of_origin(self):
+        r = self.two_nodes()
+        r.add_origin(head="trunk")
+        git(r.root, "push", "-q", "origin", "work~1:refs/heads/trunk")
+        git(r.root, "fetch", "-q", "origin")
+        base = git(r.root, "rev-parse", "--short", "work~1")
+        code, out = r.cli("brief", "--kind", "review")
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"diff: git -C {r.root} diff {base}..HEAD", out.splitlines())
+
+    def test_review_brief_without_a_default_branch_is_refused(self):
+        r = self.two_nodes()
+        code, out = r.cli("brief", "--kind", "review")
+        self.assertEqual(code, 1)
+        self.assertIn("brief: no default branch found", out)
+
+    def test_review_brief_without_the_optional_files(self):
+        r = self.repo(decisions=None)
+        git(r.root, "branch", "main")
+        code, out = r.cli("brief", "--kind", "review")
+        self.assertEqual(code, 0, out)
+        lines = out.splitlines()
+        self.assertIn("decisions: none (no decisions.md)", lines)
+        self.assertFalse(any(line.startswith(("review rules:", "floor:")) for line in lines), out)
+
 
 class ReportTests(RunCase):
     def graph(self):
@@ -1010,8 +1429,11 @@ class ReportTests(RunCase):
             rows=[row("N1", state="DONE", refs="abc1234; acceptance pass"),
                   row("N2", state="BLOCKED(3 attempts: acceptance exit 1)"), row("N3")],
             nodes={"N2": contract(), "N3": contract()},
-            sections=("## Needs operator\n\n- 2026-11-28 approve the risk path list\n\n"
-                      "## Operator decisions\n\n- 2026-11-27 \"no discard\" (operator)\n\n"))
+            sections=("## Needs operator\n\n- 2026-11-28 an old request\n\n"
+                      "## Operator decisions\n\n- an old entry without a date\n\n"),
+            decisions=ledger(decision("D1"), decision("D2", "cache by path", state="proposed"),
+                             decision("D3", "N2 BLOCKED after 3 attempts: acceptance exit 1", state="open"),
+                             decision("D4", "old", state="replaced by D5"), decision("D5", "new", by="operator")))
 
     def test_report_without_gh(self):
         r = self.graph()
@@ -1023,15 +1445,27 @@ class ReportTests(RunCase):
         for line in ("states: TODO 1 · PLANNED 0 · IN-PROGRESS 0 · BLOCKED 1 · DONE 1 · DROPPED 0",
                      "closed: N1 abc1234",
                      "blocked: N2 3 attempts: acceptance exit 1",
-                     "needs operator: 2026-11-28 approve the risk path list",
-                     "operator decision: 2026-11-27 \"no discard\" (operator)",
+                     "decision proposed: D2 cache by path",
+                     "decision open: D3 N2 BLOCKED after 3 attempts: acceptance exit 1",
+                     "decisions: approved 2 · proposed 1 · open 1",
                      "work branch: work",
                      "pushed: no (no upstream and no origin branch)",
                      "pull request: no pull request"):
             self.assertIn(line, lines)
+        self.assertEqual(sum(line.startswith("decision ") for line in lines), 2)
+        self.assertFalse(any(line.startswith(("needs operator", "operator decision", "author's call"))
+                             for line in lines), out)
         reviewed = next(line for line in lines if line.startswith("last reviewed head:"))
         self.assertIn("not HEAD", reviewed)
         self.assertIn("1 commit since, graph files only", reviewed)
+
+    def test_report_without_a_ledger(self):
+        r = self.repo(decisions=None)
+        with mock.patch.object(run.shutil, "which", return_value=None):
+            code, out = r.cli("report")
+        self.assertEqual(code, 0, out)
+        self.assertIn("decisions: none (no decisions.md)", out.splitlines())
+        self.assertFalse(any(line.startswith("decision ") for line in out.splitlines()), out)
 
     def test_report_names_the_graph_and_has_no_link_without_github(self):
         r = self.graph()
@@ -1041,7 +1475,6 @@ class ReportTests(RunCase):
         self.assertEqual(code, 0, out)
         lines = out.splitlines()
         self.assertIn(f"graph: {GRAPH}", lines)
-        self.assertIn("author's call: —", lines)
         self.assertIn("not run: —", lines)
         self.assertFalse(any(line.startswith(("branch link:", "backlog:")) for line in lines), out)
 
@@ -1076,12 +1509,11 @@ class ReportTests(RunCase):
                      "backlog: ## Nodes",
                      f"backlog: {backlog[0]}",
                      f"backlog: {backlog[1]}",
-                     f"author's call: {TODAY} N1: author's call: the cache key is the path; the spec leaves it open",
-                     f"author's call: {TODAY} N1: Author's call: retries stay at 2",
                      f"not run: {TODAY} floor: not run (no network in the sandbox)"):
             self.assertIn(line, lines)
         self.assertEqual(sum(line.startswith("backlog: ") for line in lines), 6)
         self.assertEqual(sum(line.startswith("not run: ") for line in lines), 1)
+        self.assertFalse(any(line.startswith("author's call") for line in lines), out)
 
     def test_report_reviewed_head_is_head(self):
         r = self.graph()
@@ -1227,13 +1659,6 @@ class CitationTests(RunCase):
         self.assertEqual(sorted(d.split(": ", 2)[:2] for d in defects),
                          [["Global constraints", "session memory is not a citation"],
                           ["Hygiene", "session memory is not a citation"]], defects)
-
-    def test_operator_decisions_need_a_date_and_a_quotation(self):
-        sections = ('## Operator decisions\n\n- 2026-11-27 "no discard; three attempts"\n'
-                    '- "node review by risk path"\n- 2026-11-28 state machine in the tool\n\n')
-        defects = self.defects(sections=sections)
-        self.assertEqual(len(defects), 2, defects)
-        self.assertTrue(all(d.startswith("Operator decisions: entry without a date and a quotation") for d in defects))
 
     def test_unused_header_line_is_not_a_rule(self):
         self.assertEqual(self.defects("**Hygiene:** —\n**Next:** N1\n"), [])

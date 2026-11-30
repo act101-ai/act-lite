@@ -1,0 +1,105 @@
+"""The text of the process skills: its size, what stays removed, and that it matches the tool."""
+
+from __future__ import annotations
+
+import re
+import sys
+import unittest
+from pathlib import Path
+
+SKILLS = Path(__file__).resolve().parents[2] / "plugin" / "skills"
+REFS = SKILLS / "work-graph" / "references"
+sys.path.insert(0, str(SKILLS / "work-graph" / "scripts"))
+
+import work_graph as wg  # noqa: E402
+import work_graph_run as run  # noqa: E402
+
+PROCESS = ("define-work", "plan-work", "execute-work", "deliver-work", "work-graph")
+BUDGET = 5000
+REMOVED = ("re-plan", "reopen", "risk path", "risk-path", "follow-up", "followup", "never as an appended amendment",
+           "green at base", "needs operator", "review focus", "ask the operator first", "stops and asks the operator")
+SESSION_TOOLS = (
+    "Graph edits and archive operations are controller chores", "never use a node `Unit:`", "`Unit: <program>`",
+    "Run a node's check alone as one command", "with at most trailing `2>&1`", "Do not pipe it through `tee` or `cat`",
+    "chain it with a write", "A pipe anywhere is no match", "BIONIC_*", "RUST_*", "CARGO_*", "CLICOLOR*",
+    '`; echo "exit=$?"`', "once before starting each row", "call `compact` without parameters",
+    "reply text as the P7 record (`done`)")
+
+
+def read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def process_files() -> list[Path]:
+    return sorted(path for name in PROCESS for path in (SKILLS / name).rglob("*.md"))
+
+
+def headings(name: str) -> set[str]:
+    return set(re.findall(r"(?m)^## (\d+)\. ", read(REFS / name)))
+
+
+def tool_commands() -> list[str]:
+    """The subcommand names of the tool, read from its two parsers."""
+    names: list[str] = []
+    for parser in (wg.build_parser(), run.build_parser()):
+        for action in parser._actions:
+            if action.dest == "command":
+                names += list(action.choices)
+    return names
+
+
+class SkillTextTests(unittest.TestCase):
+    def test_budget(self):
+        counts = {path.relative_to(SKILLS).as_posix(): len(read(path).split()) for path in process_files()}
+        total = sum(counts.values())
+        listing = "\n".join(f"{count:6d}  {name}" for name, count in counts.items())
+        self.assertLessEqual(total, BUDGET, f"\n{listing}\n{total:6d}  total (the budget is {BUDGET} words)")
+
+    def test_removed_text_stays_removed(self):
+        for path in process_files():
+            text = flat(read(path)).lower()
+            for phrase in REMOVED:
+                with self.subTest(file=path.relative_to(SKILLS).as_posix(), phrase=phrase):
+                    self.assertNotIn(phrase, text)
+
+    def test_citations_resolve(self):
+        targets = {"common": headings("process-common.md"), "format": headings("graph-format.md")}
+        for path in sorted(SKILLS.rglob("*.md")):
+            for kind, number in re.findall(r"\b(common|format) §(\d+)", read(path)):
+                with self.subTest(file=path.relative_to(SKILLS).as_posix(), citation=f"{kind} §{number}"):
+                    self.assertIn(number, targets[kind])
+
+    def test_commands_match_the_tool(self):
+        spans = [span.split() for span in re.findall(r"`([^`\n]+)`", read(REFS / "process-common.md"))]
+        commands = tool_commands()
+        self.assertGreaterEqual(len(commands), 12, commands)
+        for name in commands:
+            with self.subTest(command=name):
+                self.assertTrue(any(name in span for span in spans), f"`{name}` is not named in process-common.md")
+        for gone in ("reopen", "need"):
+            with self.subTest(removed=gone):
+                self.assertNotIn(gone, commands)
+                self.assertFalse(any(gone in span for span in spans), f"process-common.md names `{gone}`")
+
+    def test_session_tools(self):
+        text = flat(read(REFS / "session-tools.md"))
+        for phrase in SESSION_TOOLS:
+            with self.subTest(phrase=phrase):
+                self.assertIn(flat(phrase), text)
+
+    def test_the_gates_are_stated(self):
+        common = read(REFS / "process-common.md")
+        for gate in ("Gate 1", "Gate 2"):
+            with self.subTest(gate=gate):
+                self.assertIn(gate, common)
+        for name in PROCESS[:4]:
+            with self.subTest(skill=name):
+                self.assertIn("decisions.md", read(SKILLS / name / "SKILL.md"))
+
+
+if __name__ == "__main__":
+    unittest.main()
