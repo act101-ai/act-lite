@@ -34,7 +34,7 @@ type.
 
 ## 4. The line and the sizes
 
-1. define-work writes `design.md` and `proposed` ledger rows.
+1. define-work interviews the operator. It writes `design.md` and rows.
 2. plan-work writes `graph.md`, `nodes/<id>.md` and rows.
 3. Gate 1 approves the rows. It freezes the design and the graph.
 4. execute-work writes commits on one work branch, the Log, `backlog.md`
@@ -69,10 +69,10 @@ PR body. **Standard** work runs the full line.
   gets, or is expensive to reverse. Mechanics (structure, order, names, node
   size, how to test, how to fix a finding) get no row and are never a
   question.
-- An operator statement in the request or the conversation is decided.
+- An operator statement is decided.
   Record it `By operator`, `approved`. Do not ask it again.
-- Before Gate 1, a choice that passes the row test is a `proposed` row with
-  a recommendation. In execution, the author decides it, records the
+- Before Gate 1, a choice that the interview did not settle is a
+  `proposed` row with a recommendation. In execution, the author decides it, records the
   `proposed` row and continues; the row waits for Gate 2.
 - An `open` row is for a merge, a destructive or irreversible action
   outside the work branch, a BLOCKED node, or a requirement that cannot be
