@@ -32,7 +32,7 @@ python3 -m unittest discover -s tests/skills -v    # plugin skills and work_grap
 - Parser snapshot tests use `insta` (`crates/act-lite-parser/tests/snapshots/`).
 - LSP integration tests (`crates/act-lite-lsp/tests/`) skip when the server binary is not on `PATH`. Set `ACT_LITE_REQUIRE_LSP=<binary>[,<binary>]` to make a skip a failure.
 - Useful runtime env vars: `ACT_LITE_DISABLE_LSP=1` (never start a language server), `ACT_LITE_INSTALL_LSP=1` (allow auto-install of a missing server).
-- CI scopes Rust checks to changed crates plus their dependents (core → parser → lsp → cli; secrets → cli). Changes only under `plugin/skills/**` or `tests/skills/**` run only the Skills workflow.
+- CI scopes Rust checks to changed crates plus their dependents (core → parser → lsp → cli; secrets → cli). Every PR starts both the CI and Skills workflows; a first `scope` job in each skips the work jobs when the change is outside that workflow's scope, so a change only under `docs/**`, `plugin/skills/**` or `tests/skills/**` runs no CI work jobs. A change only to `.github/` workflows runs no Rust checks.
 
 ## Architecture
 
