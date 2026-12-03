@@ -21,17 +21,22 @@ in the session. `graph-format.md` beside it is "format §n".
    material, with an earlier `design.md` and `decisions.md`. Answer from
    the repo what the repo can answer.
 
-3. **Interview.** The open choices are a tree: each depends on those above
-   it. Do not show the tree.
-   - Record each operator statement at once (common §5).
-   - List the open questions once, one line each. Then ask one per
-     turn: the one whose answer removes the most others.
-   - Give your hypothesis, your recommendation and the result of each
-     answer, so that "yes" answers it.
-   - Read each reply against the whole tree. Say in one line what closed
-     and opened, then choose again.
-   - Challenge a vague term and a statement the recon contradicts.
-   - Stop when no open choice changes the design.
+3. **Interview.** You and the operator build one picture of the work. The
+   operator holds the intent. You hold the detail of the repo.
+
+   Think about what you would have to guess to write the specification.
+   One of those guesses is the most basic: the others rest on it. Ask the
+   operator about that one.
+
+   The answer changes the picture, so think again from the new picture.
+   What you ask next comes from that, and you do not know it before.
+
+   The operator does not have your context in mind. Say what the choice
+   is and why it matters, in plain words, before you ask. Give your
+   recommendation and what each answer leads to.
+
+   Record what the operator states as `approved` rows (common §5). You
+   are done when you can write the specification without a guess.
 
 4. **Write `design.md`** in the program's directory (format §1). The
    project's template wins. Otherwise cover:
