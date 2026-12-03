@@ -34,7 +34,7 @@ jobs:
           changed=""
           if [ -n "$BASE" ] && git cat-file -e "$BASE" 2>/dev/null; then
             changed=$(git diff --name-only "$BASE"...HEAD)
-            if [ -n "$changed" ] && ! printf '%s\n' "$changed" | grep -qE '^(plugin/skills/|tests/skills/|\.github/workflows/skills\.yml$)'; then run=false; fi
+            if [ -n "$changed" ] && ! printf '%s\n' "$changed" | grep -E '^(plugin/skills/|tests/skills/|\.github/workflows/skills\.yml$)' >/dev/null; then run=false; fi
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
           echo "run=$run; changed files:"

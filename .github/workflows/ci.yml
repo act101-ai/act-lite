@@ -40,7 +40,7 @@ jobs:
           changed=""
           if [ -n "$BASE" ] && git cat-file -e "$BASE" 2>/dev/null; then
             changed=$(git diff --name-only "$BASE"...HEAD)
-            if [ -n "$changed" ] && ! printf '%s\n' "$changed" | grep -qvE '^(docs|plugin/skills|tests/skills)/'; then run=false; fi
+            if [ -n "$changed" ] && ! printf '%s\n' "$changed" | grep -vE '^(docs|plugin/skills|tests/skills)/' >/dev/null; then run=false; fi
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
           echo "run=$run; changed files:"
@@ -84,7 +84,7 @@ jobs:
           # python: all, or the script tests the change selects, or empty
           python=""
           if printf '%s\n' "$changed" | grep -qE '^(plugin/bin/|plugin/\.mcp\.json$|plugin/\.claude-plugin/)' \
-            || printf '%s\n' "$changed" | grep -E '^tests/scripts/' | grep -qvE '^tests/scripts/test_[^/]*\.py$'; then
+            || printf '%s\n' "$changed" | grep -E '^tests/scripts/' | grep -vE '^tests/scripts/test_[^/]*\.py$' >/dev/null; then
             python=all
           else
             names=""

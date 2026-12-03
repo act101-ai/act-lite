@@ -25,7 +25,7 @@ case "$1" in
       echo "fake git: unexpected diff args: $*" >&2
       exit 2
     fi
-    if [ -n "$FAKE_CHANGED" ]; then printf '%s\\n' "$FAKE_CHANGED"; fi
+    cat "$FAKE_CHANGED_FILE"
     exit 0 ;;
   *) echo "fake git: unexpected command: $*" >&2; exit 2 ;;
 esac
@@ -81,6 +81,8 @@ def run_step(script, changed, diff_args, base=BASE, files=()):
         for name in files:
             (work / name).parent.mkdir(parents=True, exist_ok=True)
             (work / name).write_text("")
+        listing = tmp / "changed"
+        listing.write_text("".join(f"{name}\n" for name in changed))
         out = tmp / "github_output"
         out.write_text("")
         env = dict(os.environ)
@@ -89,7 +91,7 @@ def run_step(script, changed, diff_args, base=BASE, files=()):
             BASE=base,
             EVENT="pull_request",
             GITHUB_OUTPUT=str(out),
-            FAKE_CHANGED="\n".join(changed),
+            FAKE_CHANGED_FILE=str(listing),
             FAKE_DIFF_ARGS=diff_args,
         )
         # GitHub runs `shell: bash` as `bash --noprofile --norc -eo pipefail {0}`.
@@ -124,6 +126,10 @@ class ScopeJobTests(unittest.TestCase):
         ("skills workflow", [".github/workflows/skills.yml"], "true", "true"),
         ("ci workflow", [".github/workflows/ci.yml"], "true", "false"),
         ("empty diff", [], "true", "true"),
+        # Over a pipe buffer (64 KiB): `grep -q` that exits at the first match must not
+        # turn the writer's SIGPIPE into run=false under pipefail.
+        ("large diff", ["crates/act-lite-core/src/lib.rs", "plugin/skills/x/SKILL.md"]
+         + [f"docs/page-{i:05}.md" for i in range(5000)], "true", "true"),
     ]
 
     def scripts(self):
