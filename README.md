@@ -1936,8 +1936,9 @@ The `plugin/` directory is a Claude Code plugin that registers the MCP server
 and adds nine skills: eight that you invoke and one shared skill.
 
 - `define-work` turns a request into a design document before code is
-  written. It asks no question: each choice is a row in the decisions ledger,
-  which the operator reviews at a gate before anything is built. The design
+  written. It interviews the operator, one question per turn. Each answer is
+  a row in the decisions ledger; the operator reviews the remaining choices
+  at a gate before anything is built. The design
   is committed and pushed; the pull request opens at delivery.
 - `plan-work` plans the work as a resumable work graph.
 - `execute-work` runs the work graph to completion.

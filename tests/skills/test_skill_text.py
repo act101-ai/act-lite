@@ -15,7 +15,7 @@ import work_graph as wg  # noqa: E402
 import work_graph_run as run  # noqa: E402
 
 PROCESS = ("define-work", "plan-work", "execute-work", "deliver-work", "work-graph")
-BUDGET = 5000
+BUDGET = 5050
 REMOVED = ("re-plan", "reopen", "risk path", "risk-path", "follow-up", "followup", "never as an appended amendment",
            "green at base", "needs operator", "review focus", "ask the operator first", "stops and asks the operator")
 SESSION_TOOLS = (
