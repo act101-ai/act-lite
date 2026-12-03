@@ -5,7 +5,6 @@ on:
     branches: [main]
     paths: ['plugin/skills/**', 'tests/skills/**', '.github/workflows/skills.yml']
   pull_request:
-    paths: ['plugin/skills/**', 'tests/skills/**', '.github/workflows/skills.yml']
 
 concurrency:
   group: skills-${{ github.event.pull_request.number || github.ref }}
@@ -15,8 +14,36 @@ permissions:
   contents: read
 
 jobs:
+  scope:
+    name: scope
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.diff.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: does the change touch this workflow
+        id: diff
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # An empty diff, or a base this clone cannot diff against (dispatch, force push), counts as touched.
+          run=true
+          changed=""
+          if [ -n "$BASE" ] && git cat-file -e "$BASE" 2>/dev/null; then
+            changed=$(git diff --name-only "$BASE"...HEAD)
+            if [ -n "$changed" ] && ! printf '%s\n' "$changed" | grep -E '^(plugin/skills/|tests/skills/|\.github/workflows/skills\.yml$)' >/dev/null; then run=false; fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "run=$run; changed files:"
+          printf '%s\n' "${changed:-<none>}"
+
   skills:
     name: skill tests
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.run != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
