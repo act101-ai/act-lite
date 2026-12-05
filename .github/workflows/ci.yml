@@ -47,7 +47,9 @@ jobs:
           printf '%s\n' "${changed:-<none>}"
 
   floor:
-    name: ${{ github.event_name == 'workflow_dispatch' && format('floor ({0})', inputs.os) || 'floor' }}
+    # A static name: a skipped job reports its name unevaluated, and the
+    # ruleset requires the check `floor`.
+    name: floor
     needs: scope
     if: ${{ !cancelled() && needs.scope.outputs.run != 'false' }}
     runs-on: ${{ github.event.inputs.os || 'ubuntu-latest' }}
