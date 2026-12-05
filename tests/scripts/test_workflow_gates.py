@@ -164,10 +164,8 @@ class JobGateTests(unittest.TestCase):
     def test_ci_jobs_need_scope(self):
         floor = job(CI, "floor")
         self.assert_gated(floor, "scope")
-        self.assertIn(
-            "    name: ${{ github.event_name == 'workflow_dispatch' && format('floor ({0})', inputs.os) || 'floor' }}",
-            floor,
-        )
+        # The ruleset requires `floor`; a skipped job reports its name unevaluated.
+        self.assertIn("    name: floor", floor)
         for name in ("plugin-launcher-windows", "installer-windows"):
             with self.subTest(job=name):
                 self.assert_gated(job(CI, name), "[scope, floor]")
