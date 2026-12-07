@@ -44,12 +44,16 @@ session.
    - every cited file and symbol was opened;
    - `check` exits 0.
 
-9. **Commit and push** the graph files on the work branch. Make sure that
-   version control ignores the worktrees directory.
+9. **Commit and push** the plan files by the operator's procedure (the
+   operator's and the repository's instruction files). Version control
+   ignores the worktrees directory.
 
 10. **Gate 1** (common §6). Give the operator the branch, the design path
     and the graph path, then show the rows.
 
-11. **Hand over.** When the request includes running the graph, continue
-    with execute-work now. Any session can continue
-    with "resume the work in `<graph path>`".
+11. **Hand over.** Never offer to start the work or continue into
+    execute-work. Print this prompt for a new session, naming the branch:
+
+    ```
+    run the work graph in <graph path>
+    ```

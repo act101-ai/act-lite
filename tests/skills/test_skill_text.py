@@ -100,6 +100,27 @@ class SkillTextTests(unittest.TestCase):
             with self.subTest(skill=name):
                 self.assertIn("decisions.md", read(SKILLS / name / "SKILL.md"))
 
+    def test_define_and_plan_end_with_a_prompt_for_a_clean_session(self):
+        for name, prompt, goes_into in (("define-work", "plan the work in <design path>", "plan-work"),
+                                        ("plan-work", "run the work graph in <graph path>", "execute-work")):
+            with self.subTest(skill=name):
+                text = read(SKILLS / name / "SKILL.md")
+                self.assertIn(f"``` {prompt} ```", flat(text))
+                self.assertIn("Never offer to", flat(text))
+                self.assertIn(f"continue into {goes_into}", flat(text))
+                self.assertNotIn(f"continue with {goes_into}", flat(text))
+                self.assertIn("operator's procedure", flat(text))
+        for path in process_files():
+            with self.subTest(file=path.relative_to(SKILLS).as_posix()):
+                self.assertNotIn("Any session can continue", read(path))
+
+    def test_failures_go_to_triage(self):
+        text = flat(read(SKILLS / "execute-work" / "SKILL.md"))
+        for phrase in ("fresh triage subagent (`judgment`)", "mechanical", "implementation", "judgment and a design problem",
+                       "`root cause:`", "`proposed solution:`", "no attempt cap"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
+
 
 if __name__ == "__main__":
     unittest.main()
