@@ -75,7 +75,7 @@ PR body. **Standard** work runs the full line.
   `proposed` row with a recommendation. In execution, the author decides it, records the
   `proposed` row and continues; the row waits for Gate 2.
 - An `open` row is for a merge, a destructive or irreversible action
-  outside the work branch, a BLOCKED node, or a requirement that cannot be
+  outside the work branch, or a requirement that cannot be
   met without a redesign. All work that does not depend on it continues.
   Execution never calls a blocking question tool.
 - `decide` and `approve` write the rows (§11); before `graph.md` exists,
@@ -93,7 +93,7 @@ the design's rows then.
   approves it. The operator answers by id.
 - Record the operator's words with `approve`. A rejected row gets a
   replacing row; correct the design or the graph before the gate closes.
-- Gate 2 also shows each BLOCKED node and the `backlog.md` lines.
+- Gate 2 also shows the `backlog.md` lines.
 - D1 is approved last: `approve` refuses it while another row is
   `proposed`, and `start` refuses until it is `approved`. A request to run
   a graph does not approve rows the operator has not seen.
@@ -168,11 +168,10 @@ commit it makes (`--no-push` to skip). Only the tool writes state.
 | `check` | Refuses a graph or a `decisions.md` that is not valid. |
 | `ready`, `status` | The nodes to run now; counts per state. |
 | `start <id>` | Refuses unless D1 is `approved`. Creates the checkout and the branch `<work-branch>--<id>`. Runs no check. |
-| `keep <id>` | Merges the work tip into the node branch, runs the Acceptance and the keep-check there, fast-forwards the work branch, sets `DONE`. A failed check is one attempt; the third sets `BLOCKED`. |
-| `block <id> --reason "<text>"` | Sets `BLOCKED(<reason>)`; adds an `open` row. |
+| `keep <id>` | Merges the work tip into the node branch, runs the Acceptance and the keep-check there, fast-forwards the work branch, sets `DONE`. A failed check logs an attempt; the node stays `IN-PROGRESS`. |
 | `decide "<decision>" --by operator\|author --reason "<text>" [--open] [--replaces D<n>] [--words "<operator's words>"]` | Appends a row: `proposed`; `open` with `--open`; `approved` with `--words`. |
 | `approve <ids or all> --words "<operator's words>"` | Sets the named `proposed` or `open` rows `approved`. Refuses D1 while another row is `proposed`. |
 | `log "<entry>"` | Adds a Log entry. |
-| `brief <id> --kind implement`, `brief --kind review` | The implementer's brief for a node; the reviewer's brief for the branch. |
+| `brief <id> --kind implement`, `brief <id> --kind triage`, `brief --kind review` | The implementer's, triage and reviewer's briefs. |
 | `report` | Nodes and rows by state, backlog lines, branch, last reviewed head, floor command, PR state. |
 | `archive` | Moves closed rows and old Log entries to `history.md`. |

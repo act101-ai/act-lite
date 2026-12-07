@@ -221,12 +221,14 @@ class CheckTests(CoreCase):
         g = self.make([row("N1", capability="normal")], nodes={"N1": contract()})
         self.assertDefect(g, "N1: capability normal is not lookup, mechanical, implementation or judgment")
 
-    def test_blocked_and_dropped_states_accepted(self):
-        g = self.make(
-            [row("N1", state="BLOCKED(needs schema)"), row("N2", state="DROPPED(premise gone)")],
-            nodes={"N1": contract()},
-        )
+    def test_dropped_state_accepted(self):
+        g = self.make([row("N2", state="DROPPED(premise gone)")], nodes={})
         self.assertEqual(g.check(), [])
+
+    def test_blocked_state_refused_with_guidance(self):
+        g = self.make([row("N1", state="BLOCKED(needs schema)")], nodes={"N1": contract()})
+        self.assertDefect(g, "N1: state BLOCKED(needs schema) is not a state: a node is never blocked; "
+                             "set it IN-PROGRESS and continue it through triage (brief <id> --kind triage)")
 
     def test_row_cap_refused(self):
         long = row("N1", node="x" * 600)
@@ -289,10 +291,6 @@ class ScheduleTests(CoreCase):
     def test_parallel_off_is_one(self):
         g = self.make([row("N2"), row("N3")], nodes={"N2": contract(), "N3": contract()}, run="parallel=off")
         self.assertEqual(wg.schedule(wg.load(g.graph)), [("N2", "ready")])
-
-    def test_blocked_node_not_scheduled(self):
-        g = self.make([row("N2", state="BLOCKED(x)"), row("N3")], nodes={"N2": contract(), "N3": contract()})
-        self.assertEqual(wg.schedule(wg.load(g.graph)), [("N3", "ready")])
 
     def test_files_overlap_not_scheduled_together(self):
         g = self.make(
@@ -659,10 +657,10 @@ class ReviewFixTests(CoreCase):
         self.assertEqual(len(wg.split_cells("| N1 | Parse ``a`b`` spans | — | TODO | normal | — |")), 6)
 
     def test_r21_status_reports_stuck_nodes(self):
-        g = self.make([row("N1", state="DROPPED(gone)"), row("N2", "N1"), row("N3", state="BLOCKED(x)")],
+        g = self.make([row("N1", state="DROPPED(gone)"), row("N2", "N1"), row("N3")],
                       nodes={"N2": contract(), "N3": contract()})
         text = wg.status(wg.load(g.graph))
-        self.assertIn("stuck: N2 (depends on DROPPED N1), N3 (BLOCKED)", text)
+        self.assertIn("stuck: N2 (depends on DROPPED N1)", text)
 
     def test_l2_archive_with_rows_moves_only_log(self):
         g = self.make([], log=[("2026-09-01", "old"), ("2026-10-21", "new")])
@@ -707,7 +705,7 @@ class DecisionsCheckTests(CoreCase):
         g = self.ledger(
             "| D1 | 2026-11-29 | The design and the graph as pushed | author | — | approved 2026-11-29 \"go\" |",
             "| D2 | 2026-11-29 | Cache by path | author | the spec leaves it open | replaced by D4 |",
-            "| D3 | 2026-11-29 | N1 BLOCKED after 3 attempts: acceptance exit 1 | author | the operator decides | open |",
+            "| D3 | 2026-11-29 | N1 needs a schema choice | author | the operator decides | open |",
             "| D4 | 2026-11-29 | Cache by content hash | operator | faster | proposed |")
         self.assertEqual(g.check(), [])
         self.assertEqual([d.id for d in wg.decisions(wg.load(g.graph))], ["D1", "D2", "D3", "D4"])
@@ -773,7 +771,7 @@ class HeaderFieldTests(CoreCase):
 
 
 class HelpTests(unittest.TestCase):
-    COMMANDS = ("check", "ready", "status", "archive", "start", "keep", "block", "log", "decide", "approve",
+    COMMANDS = ("check", "ready", "status", "archive", "start", "keep", "log", "decide", "approve",
                 "brief", "report")
 
     def help(self, *args):

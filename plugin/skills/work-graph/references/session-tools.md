@@ -14,9 +14,9 @@ If the session offers a tool named `compact`,
 call `compact` without parameters once before starting each row.
 Use its reply text as the P7 record (`done`).
 
-After each `keep` or `block`, call `work_verdict` with the node's `unit`
-and `round`, `findings` 0 and `verdict`: `keep`, `discard` (a failed
-attempt) or `blocked`.
+After each `keep`, call `work_verdict` with the node's `unit`
+and `round`, `findings` 0 and `verdict`: `keep` or `discard` (a failed
+attempt).
 
 ## The handoff header
 

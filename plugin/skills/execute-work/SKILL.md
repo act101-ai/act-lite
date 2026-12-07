@@ -46,21 +46,26 @@ Execution asks the operator nothing: a choice is a row in `decisions.md` (common
 
 A session that cannot delegate runs the nodes itself, one at a time.
 
-## 3. Attempts
+## 3. Failures
 
-- A node gets 3 attempts in total. The count is never reset.
-- A failed `keep` is one attempt. Escalate, do not iterate: a fresh
-  `judgment` subagent finds its root cause and edits no file. Its brief:
-  the node's brief, the node branch, each attempt's Log and failure output.
-- Log each attempt: `log "<id> attempt <n>: <what was tried>; <cause>"`.
-  The next attempt continues on the same branch, from that cause.
-- The third failure sets `BLOCKED`, keeps the branch and the checkout, and
-  adds an `open` row; Gate 2 shows its cause. The other nodes continue.
-- When a premise is gone, run `block <id> --reason "<evidence>"`.
-- The controller does not change, split or start again a `BLOCKED` node.
-  After the operator approves the row, it makes the change that the row
-  states by hand edit (for example a new node, and the old node
-  `DROPPED(replaced by <id>, D<n>)`), then runs `check`.
+The agent never blocks, splits, replaces, defers, drops or plans a node
+again. A failure escalates to triage.
+
+- A failed `keep` logs the attempt and leaves the node `IN-PROGRESS` on its
+  branch. A premise that is gone is a failure too.
+- Send a fresh triage subagent (`judgment`): (1) the failure: the failed
+  `keep` output, (2) the expectation: the node's contract and Acceptance,
+  (3) what has been tried: each attempt's Log entry. Run
+  `brief <id> --kind triage` and add the failure output. It edits no file.
+- It examines the failure as a mechanical problem, an implementation
+  problem, a judgment problem and a design problem. It returns
+  `root cause:` and `proposed solution:` (the correct one).
+- Log the cause: `log "<id> attempt <n>: <cause>"`. The next attempt
+  implements the proposed solution on the same node branch, then runs
+  `keep`. Repeat on every failure until the Acceptance passes. There is no
+  attempt cap.
+- When the solution needs a choice, the author decides it, records a
+  `proposed` row with `decide` for Gate 2, and continues.
 
 ## 4. Found issues
 

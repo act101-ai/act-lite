@@ -76,7 +76,7 @@ class SkillTextTests(unittest.TestCase):
     def test_commands_match_the_tool(self):
         spans = [span.split() for span in re.findall(r"`([^`\n]+)`", read(REFS / "process-common.md"))]
         commands = tool_commands()
-        self.assertGreaterEqual(len(commands), 12, commands)
+        self.assertGreaterEqual(len(commands), 11, commands)
         for name in commands:
             with self.subTest(command=name):
                 self.assertTrue(any(name in span for span in spans), f"`{name}` is not named in process-common.md")

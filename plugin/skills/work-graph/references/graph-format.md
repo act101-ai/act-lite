@@ -43,7 +43,7 @@ The columns are ID, Node, Depends, State, Capability and Refs
 
 - An id is one or more capital letters, an optional `-`, then one or more
   digits (`N3`, `HUD-12`). An id is never used again.
-- States: `TODO`, `IN-PROGRESS`, `DONE`, `BLOCKED(reason)`,
+- States: `TODO`, `IN-PROGRESS`, `DONE`,
   `DROPPED(evidence)`. The tool sets them (common §11); `DROPPED` is a hand
   edit.
 - A row is at most 600 characters; a Log entry at most 300.

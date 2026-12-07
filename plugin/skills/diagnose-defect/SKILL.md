@@ -22,8 +22,7 @@ separate checkout at that commit, which this skill creates and removes
 after (step 4).
 
 When this skill runs inside a planned unit of work, a defect that blocks the
-unit is fixed in the unit, inside its files. A defect outside the unit's
-files is reported for a new unit and not fixed here.
+unit is fixed in the work branch. It is never deferred to a new unit.
 
 ## Procedure
 
