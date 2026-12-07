@@ -44,9 +44,9 @@ session.
    - every cited file and symbol was opened;
    - `check` exits 0.
 
-9. **Commit and push** the plan files by the operator's procedure (the
-   operator's and the repository's instruction files). Version control
-   ignores the worktrees directory.
+9. **Commit and push** the plan by the operator's procedure (the
+   operator's and the repository's instruction files). Make version
+   control ignore the worktrees directory.
 
 10. **Gate 1** (common §6). Give the operator the branch, the design path
     and the graph path, then show the rows.
