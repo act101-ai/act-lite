@@ -547,13 +547,18 @@ def find_row(graph, node_id: str):
     raise Refusal(f"{node_id}: no such node in {graph.path.name}")
 
 
-def row_line(line: str, state: str | None, refs: str | None) -> str:
+def row_line(line: str, state: str | None, refs: str | None, fit: bool = False) -> str:
+    """The row with a new state or Refs. An over-long row is refused; with `fit`,
+    the node text is cut so that the row fits (a failed attempt is always recorded)."""
     cells = wg.split_cells(line)
     if state is not None:
         cells[3] = state
     if refs is not None:
         cells[5] = refs
     new = wg.normal(cells)
+    if fit and len(new) > wg.ROW_CAP:
+        cells[1] = cut(cells[1], max(len(cells[1]) - (len(new) - wg.ROW_CAP), 1))
+        new = wg.normal(cells)
     if len(new) > wg.ROW_CAP:
         raise Refusal(f"{cells[0]}: the row would exceed {wg.ROW_CAP} characters ({len(new)}); shorten the text")
     return new
@@ -761,7 +766,7 @@ def fail_attempt(ctx: Context, node_id: str, failure: str, output: str = "", no_
     count = (int(found.group(1)) if found else 0) + 1
     refs = ATTEMPTS_RE.sub(f"attempts={count}", row.refs) if found else f"{row.refs}; attempts={count}"
     lines = list(graph.docs[wg.GRAPH])
-    lines[row.index] = row_line(lines[row.index], None, refs)
+    lines[row.index] = row_line(lines[row.index], None, refs, fit=True)
     add_log(lines, log_line(f"{node_id} attempt {count}: keep failed: {failure}", fit=True))
     try:
         save(ctx, {wg.GRAPH: lines}, f"work({node_id}): attempt {count} failed")
@@ -1169,12 +1174,13 @@ def cmd_brief(ctx: Context, args) -> int:
 def brief_triage(ctx: Context, graph, node_id: str, row) -> int:
     """The tail of the triage brief: the attempts, the failure, the rules and
     the required report. Prints pointers and the Log; edits no file."""
-    attempts = [(day, event) for day, event in graph.log if event.startswith(f"{node_id} attempt")]
+    archived = [(day, event) for _, day, event in wg.log_entries(graph.docs.get(wg.HISTORY, []))]
+    attempts = [(day, event) for day, event in archived + list(graph.log) if event.startswith(f"{node_id} attempt")]
     print("attempts (what has been tried):")
     for day, event in attempts:
         print(f"- {day} {event}")
     if not attempts:
-        print(f"- none in the Log of {ctx.rel(wg.GRAPH)}")
+        print(f"- none in the Log of {ctx.rel(wg.GRAPH)} or in {wg.HISTORY}")
     print("failure: the controller appends the failed keep output here; the tool keeps only the Log line above")
     for title, block in (("rules:", TRIAGE_RULES), ("report:", TRIAGE_REPORT)):
         print(title)

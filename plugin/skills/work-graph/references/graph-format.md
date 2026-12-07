@@ -1,8 +1,8 @@
 # Work graph format
 
 The format of a work graph: nodes (units of work) and edges
-(dependencies). It is cited as "format §n" (`process-common.md` is
-"common §n"). The templates are `graph-template.md` and `node-template.md`.
+(dependencies). It is cited as "format §n". The templates are
+`graph-template.md` and `node-template.md`.
 
 ## 1. Files
 
@@ -80,8 +80,7 @@ node. Scheduled nodes run at the same time, each in its own checkout.
 
 ## 6. Another node ledger
 
-When the operator asks for another node ledger, it
-replaces the node table (`ledgers.md`).
+Another node ledger replaces the node table (`ledgers.md`).
 
 ## 7. A valid graph
 

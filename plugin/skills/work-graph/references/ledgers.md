@@ -19,6 +19,5 @@ id. `ledger.md`, beside `graph.md`, maps each operation:
 The ready set is computed from the export. The row caps do not apply, and
 archiving moves only old Log entries.
 
-Prove it once on a scratch node: create it, add an edge, move it through
-each state, export, run `check`, then delete it. Do not use a mapping that
-is not proven.
+Prove the mapping once on a scratch node (create, edge, each state,
+export, `check`, delete) before use.

@@ -39,7 +39,7 @@ session.
 7. **Write the rows.** Each choice of the plan that passes the row test is
    a `proposed` row, written with `decide` (common §5).
 
-8. **Check** these three, and correct what they find:
+8. **Check** and correct:
    - every design requirement maps to a node;
    - every cited file and symbol was opened;
    - `check` exits 0.
@@ -52,8 +52,8 @@ session.
     and the graph path, then show the rows.
 
 11. **Hand over.** Never offer to start the work or continue into
-    execute-work. Print this prompt for a new session, naming the branch:
+    execute-work. Print this prompt for a new session:
 
     ```
-    run the work graph in <graph path>
+    run the work graph in <graph path> on branch <branch>
     ```

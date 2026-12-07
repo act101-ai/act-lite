@@ -62,10 +62,10 @@ in the session. `graph-format.md` beside it is "format §n".
 
 7. **Hand over.** Never offer to plan or continue into plan-work. Run the
    gate on the design's rows (common §6); D1 stays `proposed`. Commit and
-   push. Print this prompt for a new session, naming the branch:
+   push. Print this prompt for a new session:
 
    ```
-   plan the work in <design path>
+   plan the work in <design path> on branch <branch>
    ```
 
 Nothing is built before Gate 1.

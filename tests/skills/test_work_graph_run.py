@@ -33,7 +33,6 @@ RED = "`test -f done.txt` → exit 0"
 DECISIONS = f"{GRAPH_DIR}/decisions.md"
 LEDGER_HEAD = ("# Decisions\n\n| ID | Date | Decision | By | Reason | State |\n"
                "|----|------|----------|----|--------|-------|\n")
-BLOCK_REASON = "the operator decides: drop it, or replace it with a new node"
 
 
 def decision(id_, text="The design and the graph as pushed", by="author", reason="—", state=f'approved {TODAY} "go"'):
@@ -987,12 +986,14 @@ class SafeWriteTests(RunCase):
     def test_a_result_that_check_refuses_is_not_written(self):
         # The sanitising is switched off: the shared save path is then the guard.
         raw = mock.patch.object(run, "cell", lambda text: " ".join(text.split()))
-        r = self.started()
+        r = self.repo()
+        r.graph.write_text(r.text().replace("worktrees=.worktrees/t/", "worktrees=.worktrees/t|x/"), encoding="utf-8")
+        git(r.root, "commit", "-qam", "run setting")
         before = self.snapshot(r), (r.root / DECISIONS).read_bytes()
         with raw:
             for args, defect in ((("decide", "use the `x flag", "--by", "author", "--reason", "y"),
                                   "decisions.md: malformed row"),
-                                 ):
+                                 (("start", "N1"), "graph.md: malformed node row")):
                 with self.subTest(command=args[0]):
                     code, out = r.cli(*args)
                     self.assertEqual(code, 1, out)
@@ -1007,6 +1008,18 @@ class SafeWriteTests(RunCase):
         self.assertEqual(code, 0, out)
         self.assertIn("run archive and commit it", out)
         self.assertEqual(r.subjects()[0], "work: log")
+
+    def test_a_failed_keep_is_recorded_for_a_row_at_the_cap(self):
+        r = self.padded(wg.ROW_CAP, refs="wt .worktrees/old/N1; attempts=9")
+        self.assertEqual(r.cli("start", "N1")[0], 0)
+        r.commit(r.wt("N1"), {"wrong.txt": "x\n"})
+        code, out = r.cli("keep", "N1")
+        self.assertEqual(code, 1, out)
+        self.assertIn("N1: attempt 10 failed: acceptance exit 1", out)
+        self.assertEqual(r.row("N1").refs, "wt .worktrees/t/N1; attempts=10")
+        self.assertLessEqual(len(r.row("N1").line), wg.ROW_CAP)
+        self.assertIn((TODAY, "N1 attempt 10: keep failed: acceptance exit 1"), wg.load(r.graph).log)
+        self.valid(r)
 
     def test_start_keeps_the_attempt_count(self):
         r = self.repo(rows=[row("N1", refs="wt .worktrees/old/N1; attempts=2"), row("N2", "N1")])
@@ -1213,6 +1226,25 @@ class BriefTests(RunCase):
         self.assertIn("- Edit no file. Start no agent.", lines)
         self.assertEqual(lines[lines.index("report:"):], ["report:", "- root cause:", "- proposed solution:"])
         self.assertEqual(self.snapshot(r), before)  # the brief edits no file
+
+    def test_triage_brief_reads_the_attempts_archived_to_history(self):
+        old = (dt.date.today() - dt.timedelta(days=wg.LOG_WINDOW_DAYS + 5)).isoformat()
+        r = self.two_nodes()
+        self.assertEqual(r.cli("log", "N2 attempt 1: use a cache; acceptance exit 1")[0], 0)
+        r.graph.write_text(r.text().replace(f"| {TODAY} | N2 attempt 1", f"| {old} | N2 attempt 1"), encoding="utf-8")
+        code, out = r.cli("archive")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("N2 attempt 1", r.text())
+        self.assertIn("N2 attempt 1", (r.graph.parent / "history.md").read_text(encoding="utf-8"))
+        r.cli("log", "N2 attempt 2: use a lock; exit 1")
+        code, out = r.cli("brief", "N2", "--kind", "triage")
+        self.assertEqual(code, 0, out)
+        lines = out.splitlines()
+        self.assertIn(f"- {old} N2 attempt 1: use a cache; acceptance exit 1", lines)
+        self.assertIn(f"- {TODAY} N2 attempt 2: use a lock; exit 1", lines)
+        self.assertLess(lines.index(f"- {old} N2 attempt 1: use a cache; acceptance exit 1"),
+                        lines.index(f"- {TODAY} N2 attempt 2: use a lock; exit 1"))
+        self.assertFalse(any("none in the Log" in line for line in lines), out)
 
     def test_triage_brief_needs_a_node_id(self):
         r = self.two_nodes()

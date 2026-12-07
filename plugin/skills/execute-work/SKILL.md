@@ -25,7 +25,8 @@ Execution asks the operator nothing: a choice is a row in `decisions.md` (common
 3. When Gate 1 is not closed, run it now (common §6).
 4. Push the work branch.
 5. For each `open` row that the operator has approved, do what the row
-   states.
+   states: a merge, or a destructive or irreversible action outside the
+   work branch.
 6. Remove a checkout left for a `DONE` or `DROPPED` node.
 7. Run each node that `ready` lists (§2). An `IN-PROGRESS` node continues
    in its checkout, from its commits.
@@ -52,7 +53,8 @@ The agent never blocks, splits, replaces, defers, drops or plans a node
 again. A failure escalates to triage.
 
 - A failed `keep` logs the attempt; the node stays `IN-PROGRESS`. A gone
-  premise is a failure too.
+  premise is a failure too: the controller sends the premise evidence as
+  the failure.
 - Send a fresh triage subagent (`judgment`) the `brief <id> --kind triage`
   and: (1) the failure (the `keep` output), (2) the expectation: the node's
   contract and Acceptance, (3) what has been tried: each attempt's Log
@@ -60,11 +62,12 @@ again. A failure escalates to triage.
 - It examines the failure as a mechanical, an implementation, a judgment
   and a design problem. It returns `root cause:` and the correct
   `proposed solution:`.
-- Log the cause: `log "<id> attempt <n>: <cause>"`. The next attempt
-  implements the proposed solution on the same node branch. Repeat until
-  the Acceptance passes, with no attempt cap.
-- When the solution needs a choice, the author decides it, records a
-  `proposed` row with `decide` for Gate 2, and continues.
+- Log it: `log "<id> attempt <n>: <solution tried>; <cause>"`. The next
+  attempt implements the proposed solution on the same node branch. Repeat
+  until the Acceptance passes, with no limit on attempts.
+- When the solution needs a choice or changes the node's contract or
+  Acceptance, the author applies it, records a `proposed` row with
+  `decide` that names it (common §6), and continues.
 
 ## 4. Found issues
 
@@ -80,8 +83,8 @@ When no node can run and none is in progress:
 2. Run the full floor on the final head, then record the review
    (common §7, §9).
 3. Run Gate 2 (common §6).
-4. Apply the Gate 2 answers to the `open` rows and run the nodes that
-   become ready. Such a node gets no second review: its Acceptance covers
+4. Apply the Gate 2 answers to the `open` rows and run each node that
+   `ready` lists. Such a node gets no second review: its Acceptance covers
    it, and the floor runs again.
 5. Continue with deliver-work when the request includes delivery and no
    node is `TODO`.
@@ -89,8 +92,7 @@ When no node can run and none is in progress:
 ## 6. Branches
 
 On the default branch, create a work branch before the first commit. Push
-every commit. Merge the base into the work branch
-only for a conflict.
+every commit.
 
 ## 7. Report
 

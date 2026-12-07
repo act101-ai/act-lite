@@ -534,8 +534,10 @@ def check(graph: Graph) -> list[str]:
             defects.append(f"duplicate id {r.id} ({r.file})")
         seen.add(r.id)
         if r.state.startswith("BLOCKED("):
-            defects.append(f"{r.id}: state {r.state} is not a state: a node is never blocked; set it IN-PROGRESS "
-                           "and continue it through triage (brief <id> --kind triage)")
+            defects.append(f"{r.id}: state {r.state} is not a state: a node is never blocked. Hand-edit the row: "
+                           "State IN-PROGRESS when its Refs hold a `wt`, else TODO. Set its open BLOCKED row in "
+                           "decisions.md to `replaced by D<n>` (a new decision row). Then continue the node "
+                           "through triage (brief <id> --kind triage)")
         elif not STATE_RE.match(r.state):
             defects.append(f"{r.id}: state {r.state} is not TODO, PLANNED, IN-PROGRESS, DONE or DROPPED(evidence)")
         if r.capability not in CAPABILITIES and not (

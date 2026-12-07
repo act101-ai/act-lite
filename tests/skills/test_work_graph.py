@@ -227,8 +227,10 @@ class CheckTests(CoreCase):
 
     def test_blocked_state_refused_with_guidance(self):
         g = self.make([row("N1", state="BLOCKED(needs schema)")], nodes={"N1": contract()})
-        self.assertDefect(g, "N1: state BLOCKED(needs schema) is not a state: a node is never blocked; "
-                             "set it IN-PROGRESS and continue it through triage (brief <id> --kind triage)")
+        self.assertDefect(g, "N1: state BLOCKED(needs schema) is not a state: a node is never blocked. "
+                             "Hand-edit the row: State IN-PROGRESS when its Refs hold a `wt`, else TODO. Set its open "
+                             "BLOCKED row in decisions.md to `replaced by D<n>` (a new decision row). Then continue the "
+                             "node through triage (brief <id> --kind triage)")
 
     def test_row_cap_refused(self):
         long = row("N1", node="x" * 600)
