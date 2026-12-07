@@ -80,7 +80,8 @@ node. Scheduled nodes run at the same time, each in its own checkout.
 
 ## 6. Another node ledger
 
-Another node ledger replaces the node table (`ledgers.md`).
+On the operator's request, another node ledger replaces the node table
+(`ledgers.md`).
 
 ## 7. A valid graph
 

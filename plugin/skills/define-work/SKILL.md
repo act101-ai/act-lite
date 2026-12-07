@@ -57,8 +57,8 @@ in the session. `graph-format.md` beside it is "format §n".
    `proposed`.
 
 6. **Commit and push** the two files on a work branch (create one on the
-   default branch) by the operator's procedure (the operator's and the
-   repository's instruction files).
+   default branch) by the operator's procedure (the instruction
+   files).
 
 7. **Hand over.** Never offer to plan or continue into plan-work. Run the
    gate on the design's rows (common §6); D1 stays `proposed`. Commit and
