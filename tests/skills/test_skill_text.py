@@ -15,9 +15,11 @@ import work_graph as wg  # noqa: E402
 import work_graph_run as run  # noqa: E402
 
 PROCESS = ("define-work", "plan-work", "execute-work", "deliver-work", "work-graph")
-BUDGET = 5100
+BUDGET = 5155
 REMOVED = ("re-plan", "reopen", "risk path", "risk-path", "follow-up", "followup", "never as an appended amendment",
-           "green at base", "needs operator", "review focus", "ask the operator first", "stops and asks the operator")
+           "green at base", "needs operator", "review focus", "ask the operator first", "stops and asks the operator", "attempt cap",
+           "3 attempts", "block <")
+REMOVED_CASE = ("BLOCKED",)  # the lower-case word stays: "a blocked rollback" is a severity
 SESSION_TOOLS = (
     "Graph edits and archive operations are controller chores", "never use a node `Unit:`", "`Unit: <program>`",
     "Run a node's check alone as one command", "with at most trailing `2>&1`", "Do not pipe it through `tee` or `cat`",
@@ -66,6 +68,18 @@ class SkillTextTests(unittest.TestCase):
                 with self.subTest(file=path.relative_to(SKILLS).as_posix(), phrase=phrase):
                     self.assertNotIn(phrase, text)
 
+    def test_the_blocked_state_stays_removed(self):
+        for path in process_files():
+            text = flat(read(path))
+            for phrase in REMOVED_CASE:
+                with self.subTest(file=path.relative_to(SKILLS).as_posix(), phrase=phrase):
+                    self.assertNotIn(phrase, text)
+
+    def test_a_defect_in_a_unit_is_never_deferred(self):
+        text = flat(read(SKILLS / "diagnose-defect" / "SKILL.md"))
+        self.assertIn("fixed in the unit, on the unit's branch, even outside the unit's files", text)
+        self.assertIn("never deferred to a new unit", text.replace("It is never", "never"))
+
     def test_citations_resolve(self):
         targets = {"common": headings("process-common.md"), "format": headings("graph-format.md")}
         for path in sorted(SKILLS.rglob("*.md")):
@@ -76,7 +90,7 @@ class SkillTextTests(unittest.TestCase):
     def test_commands_match_the_tool(self):
         spans = [span.split() for span in re.findall(r"`([^`\n]+)`", read(REFS / "process-common.md"))]
         commands = tool_commands()
-        self.assertGreaterEqual(len(commands), 12, commands)
+        self.assertGreaterEqual(len(commands), 11, commands)
         for name in commands:
             with self.subTest(command=name):
                 self.assertTrue(any(name in span for span in spans), f"`{name}` is not named in process-common.md")
@@ -99,6 +113,28 @@ class SkillTextTests(unittest.TestCase):
         for name in PROCESS[:4]:
             with self.subTest(skill=name):
                 self.assertIn("decisions.md", read(SKILLS / name / "SKILL.md"))
+
+    def test_define_and_plan_end_with_a_prompt_for_a_clean_session(self):
+        for name, prompt, goes_into in (("define-work", "plan the work in <design path> on branch <branch>", "plan-work"),
+                                        ("plan-work", "run the work graph in <graph path> on branch <branch>",
+                                         "execute-work")):
+            with self.subTest(skill=name):
+                text = read(SKILLS / name / "SKILL.md")
+                self.assertIn(f"``` {prompt} ```", flat(text))
+                self.assertIn("Never offer to", flat(text))
+                self.assertIn(f"continue into {goes_into}", flat(text))
+                self.assertNotIn(f"continue with {goes_into}", flat(text))
+                self.assertIn("operator's procedure", flat(text))
+        for path in process_files():
+            with self.subTest(file=path.relative_to(SKILLS).as_posix()):
+                self.assertNotIn("Any session can continue", read(path))
+
+    def test_failures_go_to_triage(self):
+        text = flat(read(SKILLS / "execute-work" / "SKILL.md"))
+        for phrase in ("fresh triage subagent (`judgment`)", "mechanical", "implementation", "judgment and a design problem",
+                       "`root cause:`", "`proposed solution:`", "with no limit on attempts"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
 
 
 if __name__ == "__main__":

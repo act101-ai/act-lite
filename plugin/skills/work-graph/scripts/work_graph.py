@@ -14,7 +14,7 @@ skills. Standard library only.
                      the node table (check, ready, status; archive then moves only
                      old Log entries)
 
-    work_graph.py start|keep|block|log|decide|approve|brief|report <graph.md> ...
+    work_graph.py start|keep|log|decide|approve|brief|report <graph.md> ...
                                        run the nodes and keep the decisions ledger: these
                                        commands, and the citation check of `check`, are in
                                        work_graph_run.py
@@ -40,7 +40,7 @@ from pathlib import Path
 
 ID_RE = re.compile(r"^[A-Z]+-?\d+$")
 LEDGER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-STATE_RE = re.compile(r"^(TODO|PLANNED|IN-PROGRESS|DONE|BLOCKED\(.+\)|DROPPED\(.+\))$")
+STATE_RE = re.compile(r"^(TODO|PLANNED|IN-PROGRESS|DONE|DROPPED\(.+\))$")
 CAPABILITIES = ("lookup", "mechanical", "implementation", "judgment")
 NONE = "—"
 NODE_HEADER = ("ID", "Node", "Depends", "State", "Capability", "Refs")
@@ -533,8 +533,13 @@ def check(graph: Graph) -> list[str]:
         if r.id in seen:
             defects.append(f"duplicate id {r.id} ({r.file})")
         seen.add(r.id)
-        if not STATE_RE.match(r.state):
-            defects.append(f"{r.id}: state {r.state} is not TODO, PLANNED, IN-PROGRESS, DONE, BLOCKED(reason) or DROPPED(evidence)")
+        if r.state.startswith("BLOCKED("):
+            defects.append(f"{r.id}: state {r.state} is not a state: a node is never blocked. Hand-edit the row: "
+                           "State IN-PROGRESS when its Refs hold a `wt`, else TODO. Set its open BLOCKED row in "
+                           "decisions.md to `replaced by D<n>` (a new decision row). Then continue the node "
+                           "through triage (brief <id> --kind triage)")
+        elif not STATE_RE.match(r.state):
+            defects.append(f"{r.id}: state {r.state} is not TODO, PLANNED, IN-PROGRESS, DONE or DROPPED(evidence)")
         if r.capability not in CAPABILITIES and not (
                 r.capability == NONE and (r.closed or (ext_for(graph) and EXT.model_optional(r)))):
             defects.append(f"{r.id}: capability {r.capability} is not lookup, mechanical, implementation or judgment")
@@ -661,19 +666,15 @@ def schedule(graph: Graph) -> list[tuple[str, str]]:
 
 
 def stuck(graph: Graph) -> list[str]:
-    """Open nodes that can never become ready without a decision: BLOCKED nodes,
-    and nodes that depend on a DROPPED or BLOCKED node."""
+    """Open nodes that can never become ready: nodes that depend on a DROPPED node."""
     states = {r.id: r.state for r in graph.all_rows()}
     out = []
     for r in graph.rows + graph.extra:
-        if r.state.startswith("BLOCKED("):
-            out.append(f"{r.id} (BLOCKED)")
-            continue
         if r.closed:
             continue
         for dep in r.depends:
             state = states.get(dep, "")
-            if state.startswith(("DROPPED(", "BLOCKED(")):
+            if state.startswith("DROPPED("):
                 out.append(f"{r.id} (depends on {state.split('(')[0]} {dep})")
                 break
     return out
@@ -681,7 +682,7 @@ def stuck(graph: Graph) -> list[str]:
 
 def status(graph: Graph) -> str:
     def counts(rows: list[Row]) -> str:
-        names = ("TODO", "PLANNED", "IN-PROGRESS", "BLOCKED", "DONE", "DROPPED")
+        names = ("TODO", "PLANNED", "IN-PROGRESS", "DONE", "DROPPED")
         tally = {n: 0 for n in names}
         for r in rows:
             key = r.state.split("(")[0]
@@ -855,7 +856,7 @@ def load_full():
 
 def load_run():
     """work_graph_run.py from this file's directory: the run commands (start, keep,
-    block, log, decide, approve, brief, report) and the citation check. None when it is absent."""
+    log, decide, approve, brief, report) and the citation check. None when it is absent."""
     if "work_graph_run" in sys.modules:
         return sys.modules["work_graph_run"]
     path = Path(__file__).resolve().parent / "work_graph_run.py"

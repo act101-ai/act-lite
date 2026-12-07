@@ -1,8 +1,8 @@
 # Work graph format
 
 The format of a work graph: nodes (units of work) and edges
-(dependencies). It is cited as "format §n" (`process-common.md` is
-"common §n"). The templates are `graph-template.md` and `node-template.md`.
+(dependencies). It is cited as "format §n". The templates are
+`graph-template.md` and `node-template.md`.
 
 ## 1. Files
 
@@ -43,7 +43,7 @@ The columns are ID, Node, Depends, State, Capability and Refs
 
 - An id is one or more capital letters, an optional `-`, then one or more
   digits (`N3`, `HUD-12`). An id is never used again.
-- States: `TODO`, `IN-PROGRESS`, `DONE`, `BLOCKED(reason)`,
+- States: `TODO`, `IN-PROGRESS`, `DONE`,
   `DROPPED(evidence)`. The tool sets them (common §11); `DROPPED` is a hand
   edit.
 - A row is at most 600 characters; a Log entry at most 300.
@@ -80,8 +80,8 @@ node. Scheduled nodes run at the same time, each in its own checkout.
 
 ## 6. Another node ledger
 
-When the operator asks for another node ledger, it
-replaces the node table (`ledgers.md`).
+On the operator's request, another node ledger replaces the node table
+(`ledgers.md`).
 
 ## 7. A valid graph
 

@@ -39,17 +39,21 @@ session.
 7. **Write the rows.** Each choice of the plan that passes the row test is
    a `proposed` row, written with `decide` (common §5).
 
-8. **Check** these three, and correct what they find:
+8. **Check** and correct:
    - every design requirement maps to a node;
    - every cited file and symbol was opened;
    - `check` exits 0.
 
-9. **Commit and push** the graph files on the work branch. Make sure that
-   version control ignores the worktrees directory.
+9. **Commit and push** the plan by the operator's procedure (the
+   instruction files). Make version
+   control ignore the worktrees directory.
 
 10. **Gate 1** (common §6). Give the operator the branch, the design path
     and the graph path, then show the rows.
 
-11. **Hand over.** When the request includes running the graph, continue
-    with execute-work now. Any session can continue
-    with "resume the work in `<graph path>`".
+11. **Hand over.** Never offer to start the work or continue into
+    execute-work. Print this prompt for a new session:
+
+    ```
+    run the work graph in <graph path> on branch <branch>
+    ```

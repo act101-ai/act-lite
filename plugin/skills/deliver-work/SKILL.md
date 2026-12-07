@@ -30,8 +30,8 @@ in the session.
    brief by hand: the diff range, the request, and the rules and
    severity scale of common §9. The backlog lines go in the PR body.
 
-3. **Read the CI configuration** one time, to know what a push starts
-   (triggers, path filters). Do not run a local copy of the CI matrix.
+3. **Read the CI configuration** one time, to know what a push starts.
+   Do not run a local copy of the CI matrix.
 
 4. **Open the PR** one time, as ready, after Gate 2 (common §6).
    - Merge the base into the work branch only for a conflict.

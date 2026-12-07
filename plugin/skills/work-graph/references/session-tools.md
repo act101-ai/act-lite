@@ -14,9 +14,9 @@ If the session offers a tool named `compact`,
 call `compact` without parameters once before starting each row.
 Use its reply text as the P7 record (`done`).
 
-After each `keep` or `block`, call `work_verdict` with the node's `unit`
-and `round`, `findings` 0 and `verdict`: `keep`, `discard` (a failed
-attempt) or `blocked`.
+After each `keep`, call `work_verdict` with the node's `unit`
+and `round`, `findings` 0 and `verdict`: `keep` or `discard` (a failed
+attempt).
 
 ## The handoff header
 
@@ -37,6 +37,8 @@ values, if the session offers that tool.
 - The review handoff writes `graph` in place of the node id, with part
   `review` and an empty `Check:` and `Files:`.
 - `Round` is the node's attempt number, from 1.
+- The triage handoff writes the node id as the unit, the node's `Round`,
+  an empty `Check:` and `Files: none`.
 - `Files` is the contract's Files. A path that ends in `/` is a directory.
 - `Check` has no `&&`, `||`, `;` or pipe in it.
   Run a node's check alone as one command, with at most trailing `2>&1`.
