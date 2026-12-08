@@ -15,7 +15,7 @@ import work_graph as wg  # noqa: E402
 import work_graph_run as run  # noqa: E402
 
 PROCESS = ("define-work", "plan-work", "execute-work", "deliver-work", "work-graph")
-BUDGET = 5535
+BUDGET = 5580
 REMOVED = ("re-plan", "reopen", "risk path", "risk-path", "follow-up", "followup", "never as an appended amendment",
            "green at base", "needs operator", "review focus", "ask the operator first", "stops and asks the operator", "attempt cap",
            "3 attempts", "block <")
@@ -131,7 +131,7 @@ class SkillTextTests(unittest.TestCase):
 
     def test_deliver_work_closes_the_program(self):
         text = flat(read(SKILLS / "deliver-work" / "SKILL.md"))
-        for phrase in ("**Close the program,**", "`work_graph.py close <graph> --sweep`", "commit its changes",
+        for phrase in ("**Close the program,**", "`work_graph.py close <graph> --sweep --approval \"<words>\"`", "quote exactly what the operator wrote", "Never invent them", "commit its changes",
                        "leaves no `graph.md`, `history.md` or `nodes/` behind", "carries each node that is not `DONE` or `DROPPED`",
                        "The PR body lists them as carried to the backlog", '"Ledger" section', "ledger summary of `close`",
                        "each other program of the repository", "keeps a program that a still-open program's files name"):

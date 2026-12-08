@@ -9,7 +9,7 @@ skills. Standard library only.
     work_graph.py status  <graph.md>   counts per state, the ready set, the schedule, stuck nodes
     work_graph.py archive <graph.md> [--dry-run]
                                        move closed rows and old Log entries to history.md
-    work_graph.py close   <graph.md> [--dry-run] [--sweep [--repo <dir>]]
+    work_graph.py close   <graph.md> [--dry-run] [--approval "<words>"] [--sweep [--repo <dir>]]
                                        carry unfinished nodes to backlog.md, then delete graph.md,
                                        history.md and nodes/ (and a backlog.md with no open line)
 
@@ -77,8 +77,6 @@ BACKLOG = "backlog.md"
 MARKER = "<!-- work-graph -->"
 SIZE_RE = re.compile(r"(\d+)\s*🥟")
 NODES = "nodes"
-CLOSEOUT_RULE_DATE = "2026-12-07"
-CLOSEOUT_WORDS = "that's the closeout: any unfinished rows go to the backlog"
 BACKLOG_ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*)$")
 DECISION_HEADER = ("ID", "Date", "Decision", "By", "Reason", "State")
 DECISION_ID_RE = re.compile(r"^D[1-9]\d*$")
@@ -92,8 +90,9 @@ graph commands (this file):
   status  <graph.md>     counts per state, the ready set, the schedule, stuck nodes
   archive <graph.md> [--dry-run]
                          move closed rows and old Log entries to history.md
-  close   <graph.md> [--dry-run] [--sweep [--repo <dir>]]
-                         carry each node that is not DONE or DROPPED to backlog.md, record a decision,
+  close   <graph.md> [--dry-run] [--approval "<words>"] [--sweep [--repo <dir>]]
+                         carry each node that is not DONE or DROPPED to backlog.md, record a decision (approved in
+                         the --approval words, else proposed),
                          then delete graph.md, history.md, nodes/ and a backlog.md with no open line;
                          --sweep also closes each other finished program of the repository,
                          unless an open program's files name its graph.md, history.md or nodes/
@@ -846,7 +845,7 @@ def ledger_summary(graph: Graph, unfinished: list[Row], decision_lines: list[str
             f"ledger: backlog open lines before {backlog_before} · after {backlog_before + len(unfinished)}"]
 
 
-def close(graph: Graph, dry_run: bool = False) -> list[str]:
+def close(graph: Graph, dry_run: bool = False, approval: str | None = None) -> list[str]:
     """Close the program: carry each node that is not DONE or DROPPED to backlog.md
     as an open line, record the closeout in decisions.md, then delete graph.md,
     history.md and nodes/, and backlog.md when it has no open line. decisions.md,
@@ -863,10 +862,14 @@ def close(graph: Graph, dry_run: bool = False) -> list[str]:
         added = [backlog_line(graph, r) for r in unfinished]
         out += [f"{'would add' if dry_run else 'added'} {r.id} {r.state} to {root / BACKLOG}" for r in unfinished]
         ids = ", ".join(r.id for r in unfinished)
-        new_id = run.add_decision(
-            lines, f"Closeout of the program: {ids} not finished; carried to {BACKLOG}, graph files deleted",
-            "operator", f"operator rule {CLOSEOUT_RULE_DATE}: unfinished rows go to the backlog at closeout",
-            run.approved_state(CLOSEOUT_WORDS))
+        text = f"Closeout of the program: {ids} not finished; carried to {BACKLOG}, graph files deleted"
+        if approval is None:
+            new_id = run.add_decision(
+                lines, f"{text}. Rule: graph-format.md, life cycle (unfinished rows go to the backlog at closeout)",
+                "author", "the delivery closes the program; no operator words were given", "proposed")
+        else:
+            new_id = run.add_decision(lines, text, "operator", "the operator authorized the delivery",
+                                      run.approved_state(approval))
         out.append(f"{'would add' if dry_run else 'added'} {new_id} to {root / DECISIONS}")
         if not dry_run:
             write_docs(graph, {DECISIONS: lines})
@@ -910,7 +913,7 @@ def program_references(program: Path, name: str) -> str | None:
     return None
 
 
-def sweep(graph: Graph, repo: Path, dry_run: bool = False) -> list[str]:
+def sweep(graph: Graph, repo: Path, dry_run: bool = False, approval: str | None = None) -> list[str]:
     """Close every other program of the repository (`docs/*/<program>/graph.md` with the
     work-graph marker) whose nodes are all DONE or DROPPED. A program that an open
     program's files reference stays, and the line names the reference. A program that
@@ -932,7 +935,7 @@ def sweep(graph: Graph, repo: Path, dry_run: bool = False) -> list[str]:
         elif ref := next(filter(None, (program_references(o.root, name) for o in open_programs)), None):
             out.append(f"{name}: kept, referenced by {ref}")
         else:
-            out += [f"{name}: {line}" for line in close(other, dry_run)]
+            out += [f"{name}: {line}" for line in close(other, dry_run, approval)]
     return out
 
 
@@ -948,6 +951,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dry-run", action="store_true", help="archive, close: report the moves, change nothing")
     parser.add_argument("--sweep", action="store_true",
                         help="close: also close each other program of the repository whose nodes are all closed")
+    parser.add_argument("--approval", metavar="WORDS",
+                        help="close: the operator's own words; the closeout row is approved in them (else proposed)")
     parser.add_argument("--repo", type=Path, help="close --sweep: the repository (default: the git top level)")
     return parser
 
@@ -967,8 +972,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"rows: not valid JSON ({err})")
             return 1
     graph = load(args.graph, rows=rows)
-    if args.command != "close" and args.sweep:
-        print("--sweep belongs to close")
+    if args.command != "close" and (args.sweep or args.approval is not None):
+        print("--sweep and --approval belong to close")
+        return 1
+    if args.approval is not None and not args.approval.strip():
+        print("--approval needs the operator's words")
         return 1
     if args.command in ("archive", "close"):
         closed_already = args.command == "close" and graph.missing
@@ -980,9 +988,9 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         try:
             moves = [f"{graph.path}: already closed"] if closed_already else \
-                (close if args.command == "close" else archive)(graph, dry_run=args.dry_run)
+                close(graph, args.dry_run, args.approval) if args.command == "close" else archive(graph, dry_run=args.dry_run)
             if args.sweep:
-                moves += sweep(graph, args.repo or repo_root(graph.root), dry_run=args.dry_run)
+                moves += sweep(graph, args.repo or repo_root(graph.root), args.dry_run, args.approval)
         except ValueError as err:
             print(err)
             return 1

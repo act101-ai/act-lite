@@ -18,8 +18,8 @@ a convention.
 
 A node branch changes none of these files.
 
-A merged delivery PR closes the program (operator rule, 2026-12-07: "any
-unfinished rows go to the backlog"). `close` carries each node that is not
+A merged delivery PR closes the program. At closeout, any unfinished rows
+go to the backlog. `close` carries each node that is not
 `DONE` or `DROPPED` to `backlog.md`, then deletes `graph.md`, `history.md`,
 `nodes/` and a `backlog.md` with no open line. `decisions.md` and `design.md`
 stay. An open backlog line is a list item that is not struck through

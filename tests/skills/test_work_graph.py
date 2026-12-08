@@ -855,16 +855,36 @@ class CloseTests(CoreCase):
         for name in ("graph.md", "history.md", "nodes"):
             self.assertFalse((g.root / name).exists(), name)
 
-    def test_close_records_the_closeout_decision(self):
-        g = self.unfinished_graph()
-        self.run_close(g)
+    def decision_row(self, g):
         text = (g.root / "decisions.md").read_text(encoding="utf-8")
         self.assertEqual(wg.decision_defects(wg.Graph(
             path=g.graph, docs={"decisions.md": text.splitlines()}, newlines={}, settings={}, rows=[], history=[], log=[])), [])
         rows = [ln for ln in text.splitlines() if ln.startswith("| D2 ")]
         self.assertEqual(len(rows), 1)
-        for part in ("A2, A3, A0", "operator", "approved", "any unfinished rows go to the backlog"):
-            self.assertIn(part, rows[0])
+        self.assertIn("A2, A3, A0", rows[0])
+        return rows[0]
+
+    def test_close_with_approval_records_an_approved_operator_row(self):
+        g = self.unfinished_graph()
+        self.assertEqual(self.run_close(g, "--approval", "ship it")[0], 0)
+        row_ = self.decision_row(g)
+        self.assertIn("| operator |", row_)
+        self.assertRegex(row_, r'approved \d{4}-\d{2}-\d{2} "ship it" \|$')
+
+    def test_close_without_approval_records_a_proposed_author_row(self):
+        g = self.unfinished_graph()
+        self.assertEqual(self.run_close(g)[0], 0)
+        row_ = self.decision_row(g)
+        self.assertIn("| author |", row_)
+        self.assertTrue(row_.endswith("| proposed |"))
+        self.assertIn("graph-format.md", row_)
+        self.assertNotIn("operator", row_.replace("no operator words were given", ""))
+
+    def test_close_refuses_empty_approval_and_approval_outside_close(self):
+        g = self.unfinished_graph()
+        self.assertEqual(self.run_close(g, "--approval", " ")[0], 1)
+        self.assertTrue(g.graph.exists())
+        self.assertEqual(wg.main(["status", str(g.graph), "--approval", "x"]), 1)
 
     def test_close_appends_to_an_existing_backlog(self):
         g = self.unfinished_graph(backlog="# Backlog\n\n- old finding\n")
@@ -897,7 +917,7 @@ class CloseTests(CoreCase):
             self.assertEqual(code, 0, lines)
             self.assertEqual(lines[:3], [
                 "ledger: nodes DONE 3 (10 🥟) · DROPPED 1 · carried to backlog 1 (8 🥟)",
-                "ledger: decisions approved 2 · open 1 · replaced 1 · other 1",
+                "ledger: decisions approved 1 · open 1 · replaced 1 · other 2",
                 "ledger: backlog open lines before 1 · after 2"])
 
     def test_close_summary_without_sizes_or_decisions(self):
