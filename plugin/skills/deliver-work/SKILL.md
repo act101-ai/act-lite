@@ -31,21 +31,25 @@ in the session.
    brief by hand: the diff range, the request, and the rules and
    severity scale of common §9. The backlog lines go in the PR body.
 
-3. **Close the program,** with a graph. Run
-   `work_graph.py close <graph> --sweep --approval "<words>"` and commit its changes in the delivery branch. It carries each node that
-   is not `DONE` or `DROPPED` to `backlog.md` as an open line, adds a
-   closeout row to `decisions.md`
-   (`approved` in the words; `proposed` without `--approval`), and deletes `graph.md`, `history.md` and
-   `nodes/`. A merged delivery PR leaves no `graph.md`, `history.md` or
-   `nodes/` behind. `decisions.md`, `design.md` and a `backlog.md` with open
-   lines stay (format §1). `--sweep` also closes each other program of the
-   repository whose nodes are all `DONE` or `DROPPED`, in the same PR. It
-   keeps a program that a still-open program's files name (`graph.md`,
-   `history.md` or `nodes/`) and prints the reference: put it in the report.
-   For `<words>`, quote exactly what the operator
-   wrote in this session to authorize the delivery (for example "ship it").
-   Never invent them: with none, leave `--approval` out. `close` prints the ledger summary of each closed program first: keep it
-   for the PR body and the report.
+3. **Close the program,** with a graph. Run `report` first, for step 8.
+   Then run
+   `work_graph.py close <graph> --sweep --approval "<words>"` and commit
+   its changes in the delivery branch.
+   - It carries each node that is not `DONE` or `DROPPED` to `backlog.md`
+     as an open line.
+   - It adds a closeout row to `decisions.md`: `approved` with the words,
+     `proposed` without `--approval`.
+   - A merged delivery PR leaves no `graph.md`, `history.md` or `nodes/`
+     behind. `decisions.md`, `design.md` and a `backlog.md` with open lines
+     stay (format §1).
+   - `--sweep` also closes each other program of the repository whose
+     nodes are all `DONE` or `DROPPED`, in the same PR. It keeps a program
+     that a still-open program's files name; report it.
+   - For `<words>`, quote exactly what the operator wrote in this session
+     to authorize the delivery (for example "ship it"). Never invent them:
+     with none, leave `--approval` out.
+   - Keep the ledger summary that `close` prints for the PR body and the
+     report.
 
 4. **Read the CI configuration** one time, to know what a push starts.
    Do not run a local copy of the CI matrix.
@@ -72,8 +76,9 @@ in the session.
    push. Answer each item where it was raised.
 
 8. **Report** the branch, the base, the PR link, each check with its
-   result, the ledger summary of `close`, each program that the sweep kept, and the CI and PR state. With a
-   graph, the state comes from `report` (common §10).
+   result, the ledger summary of `close`, each program that the sweep
+   kept, and the CI and PR state. With a graph, the state comes from the
+   `report` of step 3 (common §10).
 
 ## After delivery
 
