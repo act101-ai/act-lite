@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -795,6 +797,253 @@ class HelpTests(unittest.TestCase):
         for name in self.COMMANDS[4:]:
             with self.subTest(command=name):
                 self.assertIn("graph", self.help(name))
+
+
+class CloseTests(CoreCase):
+    def done_graph(self, history=None, extra=()):
+        g = self.make([row("A1", state="DONE"), row("A2", state="DROPPED(see D3)")], nodes={"A1": contract()},
+                      history=history)
+        for name, text in (("decisions.md", "# d\n"), ("design.md", "# design\n"), *extra):
+            (g.root / name).write_text(text, encoding="utf-8")
+        return g
+
+    def run_close_raw(self, g, *flags):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = wg.main(["close", str(g.graph), *flags])
+        return code, out.getvalue().splitlines()
+
+    def run_close(self, g, *flags):
+        """The exit code and the lines without the ledger summary."""
+        code, lines = self.run_close_raw(g, *flags)
+        return code, [ln for ln in lines if not ln.startswith("ledger: ")]
+
+    def test_close_deletes_the_graph_files_and_keeps_the_rest(self):
+        g = self.done_graph(history=[row("A0", state="DONE")], extra=[("notes.md", "keep\n")])
+        code, lines = self.run_close(g)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(lines), 3)
+        for name in ("graph.md", "history.md", "nodes"):
+            self.assertFalse((g.root / name).exists(), name)
+        for name in ("decisions.md", "design.md", "notes.md"):
+            self.assertTrue((g.root / name).exists(), name)
+
+    def unfinished_graph(self, backlog=None):
+        nodes = {"A2": contract(files="`a.py`", acceptance="`make a` → pass"), "A3": contract()}
+        g = self.make([row("A1", state="DONE"), row("A2", depends="A1", state="IN-PROGRESS"),
+                       row("A3", state="BLOCKED(x)")], nodes=nodes, history=[row("A0", state="TODO")])
+        (g.root / "decisions.md").write_text(
+            "# Decisions\n\n| ID | Date | Decision | By | Reason | State |\n|----|------|----------|----|--------|-------|\n"
+            '| D1 | 2026-10-21 | The design and the graph as pushed | author | — | approved 2026-10-21 "ok" |\n',
+            encoding="utf-8")
+        if backlog is not None:
+            (g.root / "backlog.md").write_text(backlog, encoding="utf-8")
+        return g
+
+    def test_close_carries_unfinished_nodes_to_the_backlog(self):
+        g = self.unfinished_graph()
+        code, lines = self.run_close(g)
+        self.assertEqual(code, 0, lines)
+        backlog = (g.root / "backlog.md").read_text(encoding="utf-8").splitlines()
+        items = [ln for ln in backlog if ln.startswith("- ")]
+        self.assertEqual([i.split()[1] for i in items], ["A2", "A3", "A0"])
+        a2 = next(i for i in items if " A2 " in i)
+        for text in ("Node A2", "state: IN-PROGRESS", "depends: A1", "Files: `a.py`", "Acceptance: `make a` → pass"):
+            self.assertIn(text, a2)
+        self.assertIn("state: BLOCKED(x)", next(i for i in items if " A3 " in i))
+        self.assertEqual(len(wg.open_backlog_lines(g.root / "backlog.md")), 3)
+        for name in ("graph.md", "history.md", "nodes"):
+            self.assertFalse((g.root / name).exists(), name)
+
+    def decision_row(self, g):
+        text = (g.root / "decisions.md").read_text(encoding="utf-8")
+        self.assertEqual(wg.decision_defects(wg.Graph(
+            path=g.graph, docs={"decisions.md": text.splitlines()}, newlines={}, settings={}, rows=[], history=[], log=[])), [])
+        rows = [ln for ln in text.splitlines() if ln.startswith("| D2 ")]
+        self.assertEqual(len(rows), 1)
+        self.assertIn("A2, A3, A0", rows[0])
+        return rows[0]
+
+    def test_close_with_approval_records_an_approved_operator_row(self):
+        g = self.unfinished_graph()
+        self.assertEqual(self.run_close(g, "--approval", "ship it")[0], 0)
+        row_ = self.decision_row(g)
+        self.assertIn("| operator |", row_)
+        self.assertRegex(row_, r'approved \d{4}-\d{2}-\d{2} "ship it" \|$')
+
+    def test_close_without_approval_records_a_proposed_author_row(self):
+        g = self.unfinished_graph()
+        self.assertEqual(self.run_close(g)[0], 0)
+        row_ = self.decision_row(g)
+        self.assertIn("| author |", row_)
+        self.assertTrue(row_.endswith("| proposed |"))
+        self.assertIn("graph-format.md", row_)
+        self.assertNotIn("operator", row_.replace("no operator words were given", ""))
+
+    def test_close_refuses_empty_approval_and_approval_outside_close(self):
+        g = self.unfinished_graph()
+        self.assertEqual(self.run_close(g, "--approval", " ")[0], 1)
+        self.assertTrue(g.graph.exists())
+        self.assertEqual(wg.main(["status", str(g.graph), "--approval", "x"]), 1)
+
+    def test_close_appends_to_an_existing_backlog(self):
+        g = self.unfinished_graph(backlog="# Backlog\n\n- old finding\n")
+        self.run_close(g)
+        lines = (g.root / "backlog.md").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(lines[:3], ["# Backlog", "", "- old finding"])
+        self.assertEqual(len(lines), 6)
+
+    def test_close_with_unfinished_nodes_dry_run_changes_nothing(self):
+        g = self.unfinished_graph()
+        code, lines = self.run_close(g, "--dry-run")
+        self.assertEqual(code, 0)
+        self.assertTrue(any("would add A2" in ln for ln in lines))
+        self.assertFalse((g.root / "backlog.md").exists())
+        self.assertNotIn("D2", (g.root / "decisions.md").read_text(encoding="utf-8"))
+        self.assertTrue(g.graph.exists() and (g.root / "nodes").exists())
+
+    def test_close_prints_the_ledger_summary_first(self):
+        g = self.make([row("A1", state="DONE", node="Node A1 (3 🥟)"), row("A2", state="DONE", node="Node A2 (5 🥟)"),
+                       row("A3", state="DROPPED(see D3)"), row("A4", state="TODO", node="Node A4 (8 🥟)")],
+                      history=[row("A0", state="DONE", node="Node A0 (2 🥟)")])
+        (g.root / "backlog.md").write_text("- one\n- ~~two~~\n", encoding="utf-8")
+        (g.root / "decisions.md").write_text(
+            "# Decisions\n\n| ID | Date | Decision | By | Reason | State |\n|----|------|----------|----|--------|-------|\n"
+            '| D1 | 2026-10-21 | a | author | — | approved 2026-10-21 "ok" |\n'
+            '| D2 | 2026-10-21 | b | author | — | open |\n| D3 | 2026-10-21 | c | author | — | replaced by D4 |\n'
+            '| D4 | 2026-10-21 | d | author | — | proposed |\n', encoding="utf-8")
+        for flags in (("--dry-run",), ()):
+            code, lines = self.run_close_raw(g, *flags)
+            self.assertEqual(code, 0, lines)
+            self.assertEqual(lines[:3], [
+                "ledger: nodes DONE 3 (10 🥟) · DROPPED 1 · carried to backlog 1 (8 🥟)",
+                "ledger: decisions approved 1 · open 1 · replaced 1 · other 2",
+                "ledger: backlog open lines before 1 · after 2"])
+
+    def test_close_summary_without_sizes_or_decisions(self):
+        g = self.make([row("A1", state="DONE")])
+        code, lines = self.run_close_raw(g)
+        self.assertEqual(lines[:3], ["ledger: nodes DONE 1 · DROPPED 0 · carried to backlog 0",
+                                     "ledger: decisions none",
+                                     "ledger: backlog open lines before 0 · after 0"])
+
+    def test_close_without_unfinished_nodes_adds_no_decision(self):
+        g = self.done_graph()
+        self.run_close(g)
+        self.assertEqual((g.root / "decisions.md").read_text(encoding="utf-8"), "# d\n")
+
+    def test_close_refuses_a_conflict_marker_and_a_malformed_graph(self):
+        g = self.done_graph()
+        g.graph.write_text(g.graph.read_text() + "\n<<<<<<< HEAD\n", encoding="utf-8")
+        self.assertEqual(self.run_close(g)[0], 1)
+        self.assertTrue((g.root / "nodes").exists())
+        g = self.make([row("A1", state="DONE"), "| A2 | broken |"])
+        self.assertEqual(self.run_close(g)[0], 1)
+        self.assertTrue(g.graph.exists())
+
+    def test_close_deletes_a_backlog_without_open_lines(self):
+        g = self.done_graph(extra=[("backlog.md", "# Backlog\n\n- ~~old finding~~\n- [x] fixed\n")])
+        code, lines = self.run_close(g)
+        self.assertEqual((code, len(lines)), (0, 3))
+        self.assertFalse((g.root / "backlog.md").exists())
+
+    def test_close_keeps_a_backlog_with_an_open_line(self):
+        g = self.done_graph(extra=[("backlog.md", "# Backlog\n\n- ~~old~~\n- open finding\n")])
+        self.assertEqual(self.run_close(g)[0], 0)
+        self.assertTrue((g.root / "backlog.md").exists())
+
+    def test_close_dry_run_deletes_nothing(self):
+        g = self.done_graph()
+        code, lines = self.run_close(g, "--dry-run")
+        self.assertEqual((code, len(lines)), (0, 2))
+        self.assertTrue(g.graph.exists() and (g.root / "nodes").exists())
+
+    def test_close_twice_says_already_closed(self):
+        g = self.done_graph()
+        self.run_close(g)
+        code, lines = self.run_close(g)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(lines), 1)
+        self.assertIn("already closed", lines[0])
+
+
+class SweepTests(CoreCase):
+    """close --sweep: the other finished programs of the repository close in the same run."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name)
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+
+    def program(self, name, rows, extra=None, history=None):
+        g = self.make(rows, nodes={"A1": contract()}, history=history)
+        target = self.repo / "docs" / "work" / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(g.root, target)
+        for fname, text in (extra or {}).items():
+            (target / fname).write_text(text, encoding="utf-8")
+        return target
+
+    def run_sweep(self, target, *flags):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = wg.main(["close", str(target / "graph.md"), "--sweep", *flags])
+        return code, out.getvalue().splitlines()
+
+    def test_sweep_closes_other_finished_programs(self):
+        delivered = self.program("hub", [row("A1", state="DONE")])
+        finished = self.program("art-pipeline", [row("A1", state="DONE"), row("A2", state="DROPPED(see D2)")])
+        still_open = self.program("other", [row("A1", state="TODO")])
+        code, lines = self.run_sweep(delivered)
+        self.assertEqual(code, 0, lines)
+        for target in (delivered, finished):
+            self.assertFalse((target / "graph.md").exists(), target)
+            self.assertFalse((target / "nodes").exists(), target)
+        self.assertTrue((still_open / "graph.md").exists())
+        self.assertTrue(any(ln.startswith("art-pipeline: ledger: nodes DONE 1 · DROPPED 1") for ln in lines), lines)
+        self.assertFalse(any(ln.startswith("other:") for ln in lines))
+
+    def test_sweep_keeps_a_program_that_an_open_program_references(self):
+        delivered = self.program("hub", [row("A1", state="DONE")])
+        art = self.program("art-pipeline", [row("A1", state="DONE")])
+        reader = self.program("reader", [row("A1", state="TODO")],
+                              extra={"notes.md": "Premise: read docs/work/art-pipeline/nodes/A1.md first.\n"})
+        code, lines = self.run_sweep(delivered)
+        self.assertEqual(code, 0, lines)
+        self.assertTrue((art / "graph.md").exists() and (art / "nodes").exists())
+        self.assertFalse((delivered / "graph.md").exists())
+        kept = [ln for ln in lines if ln.startswith("art-pipeline: kept")]
+        self.assertEqual(len(kept), 1)
+        self.assertIn(str(reader / "notes.md"), kept[0])
+
+    def test_sweep_ignores_a_reference_from_a_finished_program_and_the_delivered_one(self):
+        delivered = self.program("hub", [row("A1", state="DONE")],
+                                 extra={"design.md": "reads art-pipeline/graph.md\n"})
+        art = self.program("art-pipeline", [row("A1", state="DONE")])
+        self.program("done-reader", [row("A1", state="DONE")], extra={"d.md": "art-pipeline/history.md\n"})
+        self.assertEqual(self.run_sweep(delivered)[0], 0)
+        self.assertFalse((art / "graph.md").exists())
+
+    def test_sweep_dry_run_and_marker_and_second_run(self):
+        delivered = self.program("hub", [row("A1", state="DONE")])
+        art = self.program("art-pipeline", [row("A1", state="DONE")])
+        plain = self.repo / "docs" / "work" / "plain"
+        plain.mkdir()
+        (plain / "graph.md").write_text("# not a work graph\n", encoding="utf-8")
+        code, lines = self.run_sweep(delivered, "--dry-run")
+        self.assertEqual(code, 0)
+        self.assertTrue(any("art-pipeline: would delete" in ln for ln in lines))
+        self.assertTrue((art / "graph.md").exists() and (delivered / "graph.md").exists())
+        self.run_sweep(delivered)
+        self.assertTrue((plain / "graph.md").exists())
+        code, lines = self.run_sweep(delivered)
+        self.assertEqual(code, 0)
+        self.assertTrue(any("already closed" in ln for ln in lines))
+
+    def test_sweep_needs_close(self):
+        g = self.make([row("A1", state="DONE")])
+        self.assertEqual(wg.main(["status", str(g.graph), "--sweep"]), 1)
 
 
 if __name__ == "__main__":
