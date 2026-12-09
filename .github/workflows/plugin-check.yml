@@ -1,0 +1,34 @@
+name: Plugin check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: plugin-check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  plugin-check:
+    name: plugin check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: download zygo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/zygo"
+          cd "$RUNNER_TEMP/zygo"
+          gh release download --repo act101-ai/zygo --pattern zygo-x86_64-unknown-linux-musl --pattern SHA256SUMS
+          sha256sum --check --ignore-missing SHA256SUMS
+          mv zygo-x86_64-unknown-linux-musl zygo
+          chmod +x zygo
+          echo "$RUNNER_TEMP/zygo" >> "$GITHUB_PATH"
+      - name: zygo plugin check
+        run: zygo plugin check plugin
