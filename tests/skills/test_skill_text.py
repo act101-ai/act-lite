@@ -15,7 +15,7 @@ import work_graph as wg  # noqa: E402
 import work_graph_run as run  # noqa: E402
 
 PROCESS = ("define-work", "plan-work", "execute-work", "deliver-work", "work-graph")
-BUDGET = 5580
+BUDGET = 5000
 REMOVED = ("re-plan", "reopen", "risk path", "risk-path", "follow-up", "followup", "never as an appended amendment",
            "green at base", "needs operator", "review focus", "ask the operator first", "stops and asks the operator", "attempt cap",
            "3 attempts", "block <")
@@ -147,6 +147,14 @@ class SkillTextTests(unittest.TestCase):
                        "`root cause:`", "`proposed solution:`", "with no limit on attempts"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, text)
+
+    def test_drop_resume_and_standalone_ledger_are_documented(self):
+        common = flat(read(REFS / "process-common.md"))
+        self.assertIn("`drop <id> --reason", common)
+        self.assertIn("`start <id> [--resume]`", common)
+        self.assertIn("`decisions.md`", flat(read(SKILLS / "define-work" / "SKILL.md")))
+        self.assertIn("work_graph.py decide <decisions.md>", flat(read(SKILLS / "deliver-work" / "SKILL.md")))
+        self.assertIn("start <id> --resume", flat(read(SKILLS / "execute-work" / "SKILL.md")))
 
 
 if __name__ == "__main__":

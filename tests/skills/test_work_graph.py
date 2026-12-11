@@ -744,11 +744,45 @@ class DecisionsCheckTests(CoreCase):
 
     def test_ledger_row_id_is_a_citation(self):
         approved = '| D1 | 2026-11-29 | a pull request after every row | operator | — | approved 2026-11-29 "yes" |'
+        replaced = '| D2 | 2026-11-29 | old rule | author | — | replaced by D3 |'
+        proposed = '| D3 | 2026-11-29 | new rule | author | — | proposed |'
+        opened = '| D4 | 2026-11-29 | open rule | author | — | open |'
         self.assertEqual(self.ledger(approved, extra_header="**Workflows:** a pull request after every row — D1\n").check(), [])
-        g = self.ledger(approved, extra_header="**Workflows:** a pull request after every row — D2\n")
-        self.assertDefect(g, "Workflows: rule without a citation")
+        self.assertEqual(self.ledger(approved, replaced, proposed, extra_header="**Workflows:** new rule — D3\n").check(), [])
+        g = self.ledger(approved, replaced, proposed, extra_header="**Workflows:** old rule — D2\n")
+        self.assertDefect(g, "Workflows: rule without a citation")  # replaced row is not an active citation
+        g = self.ledger(approved, opened, extra_header="**Workflows:** open rule — D4\n")
+        self.assertDefect(g, "Workflows: rule without a citation")  # open row is not a citation
         g = self.make([row("N1")], nodes={"N1": contract()}, extra_header="**Workflows:** commit rules — D1\n")
         self.assertDefect(g, "Workflows: rule without a citation")  # no decisions.md: D1 names nothing
+
+    def test_standalone_check_on_decisions_md(self):
+        g = self.ledger('| D1 | 2026-11-29 | The design and the graph as pushed | author | — | proposed |')
+        decisions = g.root / "decisions.md"
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = wg.main(["check", str(decisions)])
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertIn(": ok", out.getvalue())
+        decisions.write_text("# Decisions\n\n| ID | Date | Decision | By | Reason | State |\n|----|------|----------|----|--------|-------|\n"
+                             "| D1 | 2026-11-29 | x | lead | — | bad |\n", encoding="utf-8")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = wg.main(["check", str(decisions)])
+        self.assertEqual(code, 1)
+        self.assertIn("By lead is not operator or author", out.getvalue())
+        decisions.write_text("<<<<<<< HEAD\n", encoding="utf-8")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = wg.main(["check", str(decisions)])
+        self.assertEqual(code, 1)
+        self.assertIn("conflict marker", out.getvalue())
+        decisions.unlink()
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = wg.main(["check", str(decisions)])
+        self.assertEqual(code, 1)
+        self.assertIn("not found", out.getvalue())
 
     def test_conflict_marker_in_the_ledger_refused(self):
         g = self.ledger("<<<<<<< HEAD")
@@ -775,7 +809,7 @@ class HeaderFieldTests(CoreCase):
 
 
 class HelpTests(unittest.TestCase):
-    COMMANDS = ("check", "ready", "status", "archive", "start", "keep", "log", "decide", "approve",
+    COMMANDS = ("check", "ready", "status", "archive", "close", "start", "keep", "drop", "log", "decide", "approve",
                 "brief", "report")
 
     def help(self, *args):
@@ -794,7 +828,7 @@ class HelpTests(unittest.TestCase):
             self.assertNotIn(gone, wg.__doc__)
 
     def test_each_run_command_has_its_help(self):
-        for name in self.COMMANDS[4:]:
+        for name in self.COMMANDS[5:]:
             with self.subTest(command=name):
                 self.assertIn("graph", self.help(name))
 
@@ -917,7 +951,7 @@ class CloseTests(CoreCase):
             self.assertEqual(code, 0, lines)
             self.assertEqual(lines[:3], [
                 "ledger: nodes DONE 3 (10 🥟) · DROPPED 1 · carried to backlog 1 (8 🥟)",
-                "ledger: decisions approved 1 · open 1 · replaced 1 · other 2",
+                "ledger: decisions approved 1 · proposed 2 · open 1 · replaced 1",
                 "ledger: backlog open lines before 1 · after 2"])
 
     def test_close_summary_without_sizes_or_decisions(self):
@@ -965,6 +999,37 @@ class CloseTests(CoreCase):
         self.assertEqual(code, 0)
         self.assertEqual(len(lines), 1)
         self.assertIn("already closed", lines[0])
+
+    def test_close_preserves_seams_and_premises_in_backlog(self):
+        node_text = contract() + "**Seams:** `cli::run`\n**Premises:** server up: no → fail\n"
+        g = self.make([row("A1", state="TODO")], nodes={"A1": node_text})
+        code, lines = self.run_close(g)
+        self.assertEqual(code, 0, lines)
+        backlog = (g.root / "backlog.md").read_text(encoding="utf-8")
+        self.assertIn("Seams: `cli::run`.", backlog)
+        self.assertIn("Premises: server up: no → fail.", backlog)
+
+    def test_close_with_malformed_decisions_exits_cleanly(self):
+        g = self.make([row("A1", state="TODO")], nodes={"A1": contract()})
+        (g.root / "decisions.md").write_text("# Decisions without a table\n", encoding="utf-8")
+        code, lines = self.run_close(g)
+        self.assertEqual(code, 1)
+        self.assertTrue(any("no table with the header" in ln for ln in lines), lines)
+        self.assertTrue(g.graph.exists())
+
+    def test_status_hides_planned_when_zero_and_shows_when_nonzero(self):
+        g = self.make([row("N1")], nodes={"N1": contract()})
+        self.assertNotIn("PLANNED", wg.status(wg.load(g.graph)))
+        g2 = self.make([row("N1", state="PLANNED")], nodes={"N1": contract()})
+        self.assertIn("PLANNED 1", wg.status(wg.load(g2.graph)))
+
+    def test_ancestors_with_cycle_is_complete(self):
+        g = self.make([row("A1", "A2"), row("A2", "A1"), row("A3", "A2")],
+                      nodes={"A1": contract(), "A2": contract(), "A3": contract()})
+        anc = wg.ancestors(wg.load(g.graph))
+        self.assertEqual(anc["A1"], {"A2"})
+        self.assertEqual(anc["A2"], {"A1"})
+        self.assertEqual(anc["A3"], {"A1", "A2"})
 
 
 class SweepTests(CoreCase):
@@ -1044,6 +1109,27 @@ class SweepTests(CoreCase):
     def test_sweep_needs_close(self):
         g = self.make([row("A1", state="DONE")])
         self.assertEqual(wg.main(["status", str(g.graph), "--sweep"]), 1)
+
+    def test_sweep_does_not_false_match_substring_program_name(self):
+        delivered = self.program("hub", [row("A1", state="DONE")])
+        auth = self.program("auth", [row("A1", state="DONE")])
+        self.program("reader", [row("A1", state="TODO")], extra={"notes.md": "reads docs/work/oauth/graph.md\n"})
+        code, lines = self.run_sweep(delivered)
+        self.assertEqual(code, 0, lines)
+        self.assertFalse((auth / "graph.md").exists())
+
+    def test_sweep_finds_sibling_programs_outside_docs(self):
+        g1 = self.make([row("A1", state="DONE")])
+        g2 = self.make([row("A1", state="DONE")])
+        base = self.repo / ".work"
+        delivered = base / "hub"
+        sibling = base / "other"
+        shutil.copytree(g1.root, delivered)
+        shutil.copytree(g2.root, sibling)
+        code, lines = self.run_sweep(delivered)
+        self.assertEqual(code, 0, lines)
+        self.assertFalse((delivered / "graph.md").exists())
+        self.assertFalse((sibling / "graph.md").exists())
 
 
 if __name__ == "__main__":

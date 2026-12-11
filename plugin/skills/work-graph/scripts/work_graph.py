@@ -17,10 +17,13 @@ skills. Standard library only.
                      the node table (check, ready, status; archive then moves only
                      old Log entries)
 
-    work_graph.py start|keep|log|decide|approve|brief|report <graph.md> ...
+    work_graph.py start|keep|drop|log|decide|approve|brief|report <graph.md> ...
                                        run the nodes and keep the decisions ledger: these
                                        commands, and the citation check of `check`, are in
                                        work_graph_run.py
+    work_graph.py check|decide|approve <decisions.md> ...
+                                       validate or edit a standalone decisions.md before
+                                       graph.md exists or after close removes it
 
 A graph directory holds graph.md (header, node table, Log), nodes/<id>.md (one
 contract per node), history.md (closed rows and old Log entries) and
@@ -60,6 +63,7 @@ SETTING_RE = re.compile(r"^\*\*([A-Za-z ]+):\*\*\s*(.*)$")
 CONFLICT_RE = re.compile(r"^(<<<<<<< |=======$|>>>>>>> )")
 RUN_TOKEN_RE = re.compile(r"([a-z][a-z-]*)\s*=\s*([^\s·;,]+)")
 CONTRACT_FIELDS = ("Spec", "Files", "Consumes", "Produces", "Acceptance")
+ALL_CONTRACT_FIELDS = ("Spec", "Files", "Consumes", "Produces", "Seams", "Acceptance", "Premises")
 TICKED_RE = re.compile(r"`([^`]+)`")
 PRODUCER_RE = re.compile(r"\s*\(([A-Za-z0-9][A-Za-z0-9._-]*)\)")
 QUALIFIED_RE = re.compile(r"[A-Za-z_]\w*(?:(?:::|\.)[A-Za-z_]\w*)*")
@@ -91,11 +95,12 @@ graph commands (this file):
   archive <graph.md> [--dry-run]
                          move closed rows and old Log entries to history.md
   close   <graph.md> [--dry-run] [--approval "<words>"] [--sweep [--repo <dir>]]
-                         carry each node that is not DONE or DROPPED to backlog.md, record a decision (approved in
-                         the --approval words, else proposed),
-                         then delete graph.md, history.md, nodes/ and a backlog.md with no open line;
-                         --sweep also closes each other finished program of the repository,
-                         unless an open program's files name its graph.md, history.md or nodes/
+                         carry each node that is not DONE or DROPPED to backlog.md (and when any
+                         are carried, record a closeout row: approved in --approval words, else
+                         proposed), then delete graph.md, history.md, nodes/ and a backlog.md with
+                         no open line; --sweep also closes each other finished program of the
+                         repository, unless an open program's files name its graph.md, history.md
+                         or nodes/
 """
 
 
@@ -418,7 +423,7 @@ def contract(graph: Graph, node_id: str) -> dict[str, str] | None:
     fields = {}
     for line in lines:
         match = SETTING_RE.match(line)
-        if match and match.group(1) in CONTRACT_FIELDS:
+        if match and match.group(1) in ALL_CONTRACT_FIELDS:
             fields[match.group(1)] = match.group(2).strip()
     return fields
 
@@ -459,21 +464,18 @@ def consumed_items(value: str) -> tuple[list[tuple[str, str]], list[str]]:
 
 def ancestors(graph: Graph) -> dict[str, set[str]]:
     deps = {r.id: set(r.depends) for r in graph.all_rows()}
-    memo: dict[str, set[str]] = {}
-
-    def walk(node: str, seen: frozenset[str]) -> set[str]:
-        if node in memo:
-            return memo[node]
-        out: set[str] = set()
-        for dep in deps.get(node, ()):
-            if dep in seen:
+    out: dict[str, set[str]] = {}
+    for start in deps:
+        seen: set[str] = set()
+        stack = list(deps[start])
+        while stack:
+            dep = stack.pop()
+            if dep == start or dep in seen:
                 continue
-            out.add(dep)
-            out |= walk(dep, seen | {dep})
-        memo[node] = out
-        return out
-
-    return {node: walk(node, frozenset({node})) for node in deps}
+            seen.add(dep)
+            stack.extend(deps.get(dep, ()))
+        out[start] = seen
+    return out
 
 
 def find_cycles(graph: Graph) -> list[list[str]]:
@@ -698,11 +700,11 @@ def stuck(graph: Graph) -> list[str]:
 
 def status(graph: Graph) -> str:
     def counts(rows: list[Row]) -> str:
-        names = ("TODO", "PLANNED", "IN-PROGRESS", "DONE", "DROPPED")
-        tally = {n: 0 for n in names}
+        tally = {"TODO": 0, "PLANNED": 0, "IN-PROGRESS": 0, "DONE": 0, "DROPPED": 0}
         for r in rows:
             key = r.state.split("(")[0]
             tally[key] = tally.get(key, 0) + 1
+        names = ("TODO", *(("PLANNED",) if tally["PLANNED"] else ()), "IN-PROGRESS", "DONE", "DROPPED")
         return " · ".join(f"{n} {tally[n]}" for n in names)
 
     ready = ready_set(graph)
@@ -814,7 +816,7 @@ def backlog_line(graph: Graph, row: Row) -> str:
     dependencies, and the contract fields of its node file (the file is deleted)."""
     head = f"- {row.id} {row.node} (state: {row.state}; depends: {', '.join(row.depends) or NONE})."
     fields = contract(graph, row.id) or {}
-    return " ".join([head] + [f"{k}: {fields[k]}." for k in CONTRACT_FIELDS if k in fields])
+    return " ".join([head] + [f"{k}: {fields[k]}." for k in ALL_CONTRACT_FIELDS if k in fields])
 
 
 def row_size(row: Row) -> int | None:
@@ -835,10 +837,16 @@ def ledger_summary(graph: Graph, unfinished: list[Row], decision_lines: list[str
     nodes = [("DONE", [r for r in rows if r.state == "DONE"]),
              ("DROPPED", [r for r in rows if r.state.startswith("DROPPED(")]),
              ("carried to backlog", unfinished)]
-    tally = {"approved": 0, "open": 0, "replaced": 0, "other": 0}
+    tally = {"approved": 0, "proposed": 0, "open": 0, "replaced": 0}
+    other = 0
     for _, cells in decision_table(decision_lines)[1] if decision_lines is not None else []:
         kind = cells[-1].split(" ", 1)[0]
-        tally[kind if kind in tally else "other"] += 1
+        if kind in tally:
+            tally[kind] += 1
+        else:
+            other += 1
+    if other:
+        tally["other"] = other
     decisions_text = " · ".join(f"{k} {v}" for k, v in tally.items()) if decision_lines is not None else "none"
     return ["ledger: nodes " + " · ".join(group(n, r) for n, r in nodes),
             f"ledger: decisions {decisions_text}",
@@ -903,7 +911,7 @@ def repo_root(start: Path) -> Path:
 def program_references(program: Path, name: str) -> str | None:
     """The first file of `program` that names `<name>/graph.md`, `<name>/history.md` or
     `<name>/nodes/`, or None."""
-    pattern = re.compile(re.escape(name) + r"/(?:graph\.md|history\.md|nodes/)")
+    pattern = re.compile(r"(?<![A-Za-z0-9._-])" + re.escape(name) + r"/(?:graph\.md|history\.md|nodes/)")
     for path in sorted(p for p in program.rglob("*") if p.is_file()):
         try:
             if pattern.search(path.read_text(encoding="utf-8")):
@@ -914,14 +922,19 @@ def program_references(program: Path, name: str) -> str | None:
 
 
 def sweep(graph: Graph, repo: Path, dry_run: bool = False, approval: str | None = None) -> list[str]:
-    """Close every other program of the repository (`docs/*/<program>/graph.md` with the
-    work-graph marker) whose nodes are all DONE or DROPPED. A program that an open
-    program's files reference stays, and the line names the reference. A program that
-    cannot be read stays, and the line says why. Returns one line per change, each
-    prefixed with the program's name."""
+    """Close every other program of the repository (`docs/*/<program>/graph.md` or
+    siblings of `graph.root` with the work-graph marker) whose nodes are all DONE or
+    DROPPED. A program that an open program's files reference stays, and the line
+    names the reference. A program that cannot be read stays, and the line says why.
+    Returns one line per change, each prefixed with the program's name."""
+    candidates: dict[Path, Path] = {}
+    for pattern_root, pattern in ((repo, "docs/*/*/graph.md"), (graph.root.parent, "*/graph.md")):
+        if pattern_root.is_dir():
+            for path in pattern_root.glob(pattern):
+                candidates.setdefault(path.resolve(), path)
     found = []
-    for path in sorted(repo.glob("docs/*/*/graph.md")):
-        if path.parent.resolve() != graph.root.resolve() and MARKER in path.read_text(encoding="utf-8", errors="replace"):
+    for resolved, path in sorted(candidates.items()):
+        if resolved.parent != graph.root.resolve() and MARKER in path.read_text(encoding="utf-8", errors="replace"):
             found.append(load(path))
     broken = {g.root: (conflict_markers(g) or g.malformed) for g in found}
     open_programs = [g for g in found if not broken[g.root] and any(not r.closed for r in g.all_rows())]
@@ -971,6 +984,21 @@ def main(argv: list[str] | None = None) -> int:
         except json.JSONDecodeError as err:
             print(f"rows: not valid JSON ({err})")
             return 1
+    if args.command == "check" and args.graph.name == DECISIONS:
+        doc = read_doc(args.graph)
+        if doc is None:
+            print(f"{args.graph}: not found")
+            return 1
+        standalone = Graph(path=args.graph.parent / GRAPH, docs={DECISIONS: doc[0]}, newlines={DECISIONS: doc[1]},
+                           settings={}, rows=[], history=[], log=[], missing=True)
+        markers = [f"{DECISIONS}:{i}: conflict marker; resolve the merge first"
+                   for i, line in enumerate(doc[0], 1) if CONFLICT_RE.match(line.rstrip())][:1]
+        defects = markers or decision_defects(standalone)
+        for defect in defects:
+            print(defect)
+        if not defects:
+            print(f"{args.graph}: ok")
+        return 1 if defects else 0
     graph = load(args.graph, rows=rows)
     if args.command != "close" and (args.sweep or args.approval is not None):
         print("--sweep and --approval belong to close")
@@ -986,12 +1014,13 @@ def main(argv: list[str] | None = None) -> int:
             for line in refusals:
                 print(line)
             return 1
+        errors = (ValueError, run.Refusal) if run else (ValueError,)
         try:
             moves = [f"{graph.path}: already closed"] if closed_already else \
                 close(graph, args.dry_run, args.approval) if args.command == "close" else archive(graph, dry_run=args.dry_run)
             if args.sweep:
                 moves += sweep(graph, args.repo or repo_root(graph.root), args.dry_run, args.approval)
-        except ValueError as err:
+        except errors as err:
             print(err)
             return 1
         for move in moves:
