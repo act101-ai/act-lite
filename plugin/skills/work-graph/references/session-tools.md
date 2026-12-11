@@ -1,7 +1,6 @@
 # Session tools
 
-Read this file when the session offers a tool named `work_begin`,
-`work_verdict` or `compact`. Skip the step of a tool that is absent.
+Read this file only when an optional session harness (such as Bionic) offers `work_begin`, `work_verdict` or `compact`. Skip any absent tool.
 
 ## Resume
 
@@ -29,7 +28,7 @@ Check: <one literal shell command that runs the node's Acceptance, or empty>
 Files: <comma-separated repository-relative paths the node may change>
 ```
 
-Then it tells the agent to call `work_begin` first, once, with these four
+Then tell the agent to call `work_begin` first, once, with these four
 values, if the session offers that tool.
 
 - A `Unit` segment matches `[A-Za-z0-9][A-Za-z0-9._-]*`, at most 48

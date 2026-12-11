@@ -387,6 +387,54 @@ class StartTests(RunCase):
         self.assertEqual(git(origin, "rev-parse", "work"), pushed)
         self.assertIn("push: skipped (--no-push)", out.splitlines())
 
+    def test_start_refuses_unignored_worktrees_dir(self):
+        r = self.repo(files={".gitignore": ""})
+        before = self.snapshot(r)
+        code, out = r.cli("start", "N1")
+        self.assertEqual(code, 1)
+        self.assertIn("is not gitignored", out)
+        self.assertEqual(self.snapshot(r), before)
+
+    def test_gate_1_refuses_unapproved_header_cited_decision(self):
+        r = self.repo(
+            extra_header="**Workflows:** custom flow — D2\n",
+            decisions=ledger(decision("D1"), decision("D2", "custom flow", state="proposed")),
+        )
+        code, out = r.cli("start", "N1")
+        self.assertEqual(code, 1)
+        self.assertIn("Gate 1: header rules cite D2", out)
+        self.assertEqual(r.cli("approve", "D2", "--words", "ok")[0], 0)
+        self.assertEqual(r.cli("start", "N1")[0], 0)
+
+    def test_start_resume_reattaches_missing_worktree(self):
+        r = self.started()
+        sha = r.commit(r.wt("N1"), {"done.txt": "x\n"})
+        # Simulate a missing local worktree (e.g. fresh container) while the branch exists.
+        git(r.root, "worktree", "remove", "--force", str(r.wt("N1")))
+        self.assertFalse(r.wt("N1").exists())
+        code, out = r.cli("start", "N1", "--resume", "--dry-run")
+        self.assertEqual(code, 0, out)
+        self.assertIn("git worktree add", out)
+        self.assertFalse(r.wt("N1").exists())
+        code, out = r.cli("start", "N1", "--resume")
+        self.assertEqual(code, 0, out)
+        self.assertIn("resumed: yes", out.splitlines())
+        self.assertTrue((r.wt("N1") / "done.txt").is_file())
+        self.assertEqual(git(r.wt("N1"), "rev-parse", "--short", "HEAD"), sha)
+        # Re-attaching from origin when local branch is also gone.
+        origin = r.add_origin()
+        git(r.root, "push", "-q", "origin", "work--N1")
+        git(r.root, "worktree", "remove", "--force", str(r.wt("N1")))
+        git(r.root, "branch", "-D", "work--N1")
+        git(r.root, "fetch", "-q", "origin")
+        code, out = r.cli("start", "N1", "--resume")
+        self.assertEqual(code, 0, out)
+        self.assertTrue((r.wt("N1") / "done.txt").is_file())
+        # Refuses non-IN-PROGRESS node.
+        code, out = r.cli("start", "N2", "--resume")
+        self.assertEqual(code, 1)
+        self.assertIn("not IN-PROGRESS", out)
+
 
 class KeepTests(RunCase):
     def test_happy_path(self):
@@ -446,7 +494,7 @@ class KeepTests(RunCase):
 
     def test_node_branch_that_edits_graph_refused(self):
         self.assertEqual(run.GRAPH_FILES, ("graph.md", "history.md", "backlog.md", "decisions.md"))
-        for name in ("graph.md", "history.md", "backlog.md", "decisions.md"):
+        for name in ("graph.md", "history.md", "backlog.md", "decisions.md", "design.md", "nodes/N1.md", "nodes/N2.md"):
             with self.subTest(name=name):
                 r = self.started()
                 r.commit(r.wt("N1"), {"done.txt": "x\n", f"{GRAPH_DIR}/{name}": "# edited by the node\n"})
@@ -1110,6 +1158,61 @@ class LedgerGuardTests(RunCase):
                     self.assertEqual((self.snapshot(r), (r.root / DECISIONS).read_bytes()), before)
             self.assertEqual(r.cli("log", "an entry")[0], 0)  # a command that leaves the ledger alone runs
 
+    def test_dirty_graph_refused_by_graph_editing_commands(self):
+        r = self.started()
+        r.commit(r.wt("N1"), {"done.txt": "x\n"})
+        r.graph.write_text(r.text() + "\n", encoding="utf-8")
+        for args in (("start", "N2"), ("keep", "N1"), ("log", "entry"), ("drop", "N1", "--reason", "see D2")):
+            with self.subTest(command=args[0]):
+                code, out = r.cli(*args)
+                self.assertEqual(code, 1, out)
+                self.assertIn("graph.md has uncommitted changes", out)
+
+
+class DropTests(RunCase):
+    def test_drop_in_progress_removes_checkout_and_warns_stuck(self):
+        r = self.started()
+        r.commit(r.wt("N1"), {"wip.txt": "x\n"})
+        code, out = r.cli("drop", "N1", "--reason", "see D2", "--dry-run")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(r.row("N1").state, "IN-PROGRESS")
+        code, out = r.cli("drop", "N1", "--reason", "see D2")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(r.row("N1").state, "DROPPED(see D2)")
+        self.assertEqual(r.row("N1").refs, "attempts=0")
+        self.assertFalse(r.wt("N1").exists())
+        self.assertNotIn("work--N1", r.branches())
+        self.assertIn("stuck: N2 (depends on DROPPED N1)", out.splitlines())
+        self.assertEqual(r.subjects()[0], "work(N1): drop")
+        # Already closed node is refused.
+        code, out = r.cli("drop", "N1", "--reason", "again")
+        self.assertEqual(code, 1)
+        self.assertIn("already", out)
+
+
+class StandaloneLedgerTests(RunCase):
+    def test_decide_and_approve_on_decisions_md_without_graph(self):
+        r = self.repo(decisions=None)
+        # Remove graph.md (simulates define-work before plan-work, or deliver-work after close).
+        git(r.root, "rm", "-q", "-r", GRAPH_DIR)
+        git(r.root, "commit", "-q", "-m", "no graph yet")
+        decisions = r.root / DECISIONS
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = wg.main(["decide", str(decisions), "use json", "--by", "author", "--reason", "simpler"])
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertTrue(decisions.is_file())
+        self.assertEqual(r.subjects()[0], "work: decide D2")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = wg.main(["approve", str(decisions), "D2", "--words", "yes"])
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertEqual(r.subjects()[0], "work: approve D2")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = wg.main(["check", str(decisions)])
+        self.assertEqual(code, 0, out.getvalue())
+
 class ParserTests(RunCase):
     """Removed commands and flags are not accepted."""
 
@@ -1132,7 +1235,7 @@ class ParserTests(RunCase):
             r.cli("block", "N1", "--reason", "x")
         self.assertEqual(raised.exception.code, 2)
         self.assertNotIn("block", run.COMMANDS)
-        self.assertEqual(sorted(run.COMMANDS), ["approve", "brief", "decide", "keep", "log", "report", "start"])
+        self.assertEqual(sorted(run.COMMANDS), ["approve", "brief", "decide", "drop", "keep", "log", "report", "start"])
         for gone in ("reopen", "need <", "green-at-base", "--review", "followup", "risk", "re-plan", "Needs operator",
                      "Operator decisions"):
             self.assertNotIn(gone, run.__doc__ + run.USAGE + wg.__doc__)
@@ -1167,6 +1270,8 @@ class BriefTests(RunCase):
                      f"repo: {r.root}",
                      f"node: {GRAPH_DIR}/nodes/N2.md",
                      f"graph: {GRAPH} (read the header)",
+                     "spec: spec.md",
+                     f"decisions: {DECISIONS}",
                      f"consumes from N1: {GRAPH_DIR}/nodes/N1.md",
                      f"checkout: {r.wt('N2')}",
                      "branch: work--N2",
@@ -1214,6 +1319,8 @@ class BriefTests(RunCase):
         lines = out.splitlines()
         for line in ("brief: triage N2 — Node N2",
                      f"node: {GRAPH_DIR}/nodes/N2.md",
+                     "spec: spec.md",
+                     f"decisions: {DECISIONS}",
                      f"acceptance: {RED}",
                      "attempts (what has been tried):",
                      f"- {TODAY} N2 attempt 1: keep failed: acceptance exit 1",
@@ -1223,6 +1330,8 @@ class BriefTests(RunCase):
         self.assertTrue(any(line.startswith("failure: the controller appends") for line in lines), out)
         for perspective in ("mechanical problem", "implementation problem", "judgment problem", "design problem"):
             self.assertIn(perspective, out)
+        self.assertIn("Do not repeat a solution already tried in the Log", out)
+        self.assertIn("recommend an `open` row", out)
         self.assertIn("- Edit no file. Start no agent.", lines)
         self.assertEqual(lines[lines.index("report:"):], ["report:", "- root cause:", "- proposed solution:"])
         self.assertEqual(self.snapshot(r), before)  # the brief edits no file
@@ -1234,9 +1343,11 @@ class BriefTests(RunCase):
         r.graph.write_text(r.text().replace(f"| {TODAY} | N2 attempt 1", f"| {old} | N2 attempt 1"), encoding="utf-8")
         code, out = r.cli("archive")
         self.assertEqual(code, 0, out)
+        git(r.root, "add", "-A")
+        git(r.root, "commit", "-q", "-m", "archive")
         self.assertNotIn("N2 attempt 1", r.text())
         self.assertIn("N2 attempt 1", (r.graph.parent / "history.md").read_text(encoding="utf-8"))
-        r.cli("log", "N2 attempt 2: use a lock; exit 1")
+        self.assertEqual(r.cli("log", "N2 attempt 2: use a lock; exit 1")[0], 0)
         code, out = r.cli("brief", "N2", "--kind", "triage")
         self.assertEqual(code, 0, out)
         lines = out.splitlines()
@@ -1365,11 +1476,11 @@ class ReportTests(RunCase):
             code, out = r.cli("report")
         self.assertEqual(code, 0, out)
         lines = out.splitlines()
-        for line in ("states: TODO 1 · PLANNED 0 · IN-PROGRESS 1 · DONE 1 · DROPPED 0",
+        for line in ("states: TODO 1 · IN-PROGRESS 1 · DONE 1 · DROPPED 0",
                      "closed: N1 abc1234",
                      "decision proposed: D2 cache by path",
                      "decision open: D3 N2 needs a schema choice",
-                     "decisions: approved 2 · proposed 1 · open 1",
+                     "decisions: approved 2 · proposed 1 · open 1 · replaced 1",
                      "work branch: work",
                      "pushed: no (no upstream and no origin branch)",
                      "pull request: no pull request"):
@@ -1481,6 +1592,34 @@ class ReportTests(RunCase):
         with mock.patch.dict(os.environ, {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}):
             code, out = r.cli("report")
         self.assertEqual(code, 0, out)
+        self.assertIn("pull request: no pull request", out.splitlines())
+
+    def test_floor_falls_back_to_graph_verification_floor(self):
+        r = self.repo(sections="## Verification floor\n\n- rust: `cargo test --workspace`\n\n")
+        git(r.root, "branch", "main")
+        with mock.patch.object(run.shutil, "which", return_value=None):
+            code, out = r.cli("report")
+        self.assertEqual(code, 0, out)
+        self.assertIn("floor: rust: `cargo test --workspace`", out.splitlines())
+        code, out = r.cli("brief", "--kind", "review")
+        self.assertEqual(code, 0, out)
+        self.assertIn("floor: rust: `cargo test --workspace`", out.splitlines())
+
+    def test_report_handles_gh_timeout(self):
+        r = self.graph()
+        real, seen = subprocess.run, []
+
+        def fake(argv, *args, **kw):
+            if argv and argv[0] == "gh":
+                seen.append(kw.get("timeout"))
+                raise subprocess.TimeoutExpired(argv, kw.get("timeout", 0))
+            return real(argv, *args, **kw)
+
+        with mock.patch.object(run.shutil, "which", return_value="/usr/bin/gh"), \
+             mock.patch.object(run.subprocess, "run", fake):
+            code, out = r.cli("report")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(seen, [run.GH_TIMEOUT])
         self.assertIn("pull request: no pull request", out.splitlines())
 
 
