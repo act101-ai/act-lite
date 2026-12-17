@@ -22,7 +22,7 @@ Sort each statement in the presented material by its source (common §1).
 - **Settled:** the operator's words, a project instruction file, an `approved` row. Never decide these again.
 - **Unsettled:** agent-written text, `proposed` rows, everything else. Check each against the live code. Keep what holds. Decide what does not (§4).
 
-For what was done, trust `check`, `status`, `report`, the commits and the PR state over any prose claim.
+For what was done, trust `check`, `status`, `report`, the commits and the PR state over any prose claim. The result is what the material can support: the stage to enter (§3).
 
 ## 3. Entry
 
@@ -41,15 +41,26 @@ A stage that is partly done is finished, not restarted. Small work (common §4) 
 
 ## 4. Overrides
 
-- **No interview** (define-work). Each guess that passes the row test (common §5) is a row: `decide ... --by author` with your choice, its evidence and the option you rejected.
-- **No hand-over prompt** (define-work, plan-work). Continue into the next stage.
-- **No stop at Gate 1** (common §6). Run `approve all --words "<words>"`: quote exactly the operator's words that started this skill. An `open` row stays `open`: those words approve no merge and no irreversible action outside the work branch.
-- **Gate 2 is the one stop.** Show every row those words approved, every `proposed` row and the `backlog.md` lines. Offer two answers: accept every decision, or review them by id (guided review, common §6). Fix each rejected decision before the final PR.
+- **No interview** (define-work step 3). Each guess that passes the row test (common §5) is a row: `decide ... --by author` with your choice, its evidence and the option you rejected.
+- **No hand-over prompt and no gate at the design** (define-work step 7, plan-work step 11). Continue into the next stage.
+- **No stop at Gate 1** (plan-work step 10, execute-work §1). This replaces "A request to run a graph never approves unseen rows" (common §6). When a row is `proposed`, run `approve all --words "<words>"`: quote exactly the operator's words that started this skill. Those words delegate the decisions; they are not the operator's review. An `open` row stays `open`: those words approve no merge and no irreversible action outside the work branch.
+- **Gate 2 is the one stop.** Show every row those words approved, every `proposed` row and the `backlog.md` lines. Offer two answers: accept every decision, or review them by id (guided review, common §6). Record the answer in the operator's words:
+  - a `proposed` row: `approve`;
+  - a row approved already: `log "Gate 2: <ids> accepted: <words>"`;
+  - a rejected row: `decide ... --replaces D<n> --by operator --words "<words>"`, then fix it before the final PR.
+
+  Small work has no ledger: show the author calls that go in the PR body and offer the same two answers.
 
 ## 5. Delivery
 
 - **One program:** its PR is the final PR.
-- **Several programs:** stack them. Cut a base branch at the default branch head. Each program's work branch starts from the branch of the program before it, and its PR targets that branch. Run one Gate 2 for all programs after the last review. Then open one final PR from the top of the stack to the default branch: its body links each stacked PR and carries each Ledger section.
+- **Several programs:** stack them.
+  1. Cut a stack base branch at the default branch head. The first program's work branch starts from it, and its PR targets it.
+  2. Finish each program through its CI round (deliver-work step 6) before the next one starts. This skill declares each PR's base. A stacked PR opens before Gate 2: this replaces "after Gate 2" (deliver-work step 5), and the Gate 2 of execute-work §5 waits for step 5 below.
+  3. The next program's work branch starts from the head of the branch before it, and its PR targets that branch.
+  4. Merge each later commit on a lower branch up through every branch above it.
+  5. After the last program, run one Gate 2 for all programs.
+  6. Open one final PR from the top of the stack to the default branch, and run its CI round. Its body links each stacked PR, carries each Ledger section, and says that the stacked PRs close when it merges.
 
 Never merge a PR. The operator approves and merges the final PR.
 

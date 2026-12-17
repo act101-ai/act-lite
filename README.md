@@ -1948,7 +1948,8 @@ and adds ten skills: nine that you invoke and one shared skill.
   work has reached (a roadmap, a partial design, a half-run work graph, an
   undelivered branch) and runs the remaining stages in one session. The agent
   makes and records each decision; you accept or review the decisions at one
-  gate, then approve and merge one final pull request.
+  gate, then approve and merge one final pull request. A roadmap of several
+  programs is delivered as stacked pull requests under that final one.
 - `diagnose-defect` finds the root cause of a defect and fixes it with a test
   that failed first.
 - `review-change` reviews a diff, branch or pull request for code health: the
