@@ -1933,7 +1933,7 @@ the reverse; a user with both binaries sees one set of secrets per project.
 ## Claude Code plugin
 
 The `plugin/` directory is a Claude Code plugin that registers the MCP server
-and adds nine skills: eight that you invoke and one shared skill.
+and adds ten skills: nine that you invoke and one shared skill.
 
 - `define-work` turns a request into a design document before code is
   written. It interviews the operator, one question per turn. Each answer is
@@ -1944,6 +1944,12 @@ and adds nine skills: eight that you invoke and one shared skill.
 - `execute-work` runs the work graph to completion.
 - `deliver-work` takes finished work to a reviewed, CI-green pull request and
   reports it.
+- `take-it-from-here` finishes work that you started. It finds the stage the
+  work has reached (a roadmap, a partial design, a half-run work graph, an
+  undelivered branch) and runs the remaining stages in one session. The agent
+  makes and records each decision; you accept or review the decisions at one
+  gate, then approve and merge one final pull request. A roadmap of several
+  programs is delivered as stacked pull requests under that final one.
 - `diagnose-defect` finds the root cause of a defect and fixes it with a test
   that failed first.
 - `review-change` reviews a diff, branch or pull request for code health: the

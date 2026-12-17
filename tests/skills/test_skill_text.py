@@ -156,6 +156,31 @@ class SkillTextTests(unittest.TestCase):
         self.assertIn("work_graph.py decide <decisions.md>", flat(read(SKILLS / "deliver-work" / "SKILL.md")))
         self.assertIn("start <id> --resume", flat(read(SKILLS / "execute-work" / "SKILL.md")))
 
+    def test_take_it_from_here_runs_the_line_to_the_final_pr(self):
+        raw = read(SKILLS / "take-it-from-here" / "SKILL.md")
+        text = flat(raw)
+        self.assertRegex(raw, r"(?m)\A---\nname: take-it-from-here\ndescription: \S.*\n---\n")
+        stages = [text.index(f"| {name} |") for name in PROCESS[:4]]
+        self.assertEqual(stages, sorted(stages))
+        for command in re.findall(r"`(decide|approve|log|check|status|report)\b", raw):
+            with self.subTest(command=command):
+                self.assertIn(command, tool_commands())
+        for phrase in ("Ask the operator nothing before Gate 2", "**No interview** (define-work step 3)",
+                       "**No hand-over prompt and no gate at the design**", "--by author`",
+                       'This replaces "A request to run a graph never approves unseen rows" (common §6)',
+                       "When a row is `proposed`, run `approve all --words",
+                       "quote exactly the operator's words that started this skill",
+                       "they are not the operator's review", "An `open` row stays `open`",
+                       "accept every decision, or review them by id", '`log "Gate 2: <ids> accepted: <words>"`',
+                       "--replaces D<n> --by operator --words", "Small work has no ledger",
+                       "Cut a stack base branch at the default branch head", "its PR targets that branch",
+                       "up through every branch above it", "run one Gate 2 for all programs",
+                       "Open one final PR from the top of the stack to the default branch", "Never merge a PR",
+                       "Stop only at Gate 2, at the final PR",
+                       "A stage that is partly done is finished, not restarted"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
+
 
 if __name__ == "__main__":
     unittest.main()
