@@ -156,6 +156,19 @@ class SkillTextTests(unittest.TestCase):
         self.assertIn("work_graph.py decide <decisions.md>", flat(read(SKILLS / "deliver-work" / "SKILL.md")))
         self.assertIn("start <id> --resume", flat(read(SKILLS / "execute-work" / "SKILL.md")))
 
+    def test_take_it_from_here_runs_the_line_to_the_final_pr(self):
+        raw = read(SKILLS / "take-it-from-here" / "SKILL.md")
+        text = flat(raw)
+        self.assertRegex(raw, r"(?m)\A---\nname: take-it-from-here\ndescription: \S.*\n---\n")
+        stages = [text.index(f"| {name} |") for name in PROCESS[:4]]
+        self.assertEqual(stages, sorted(stages))
+        for phrase in ("Ask the operator nothing before Gate 2", "No interview", "No hand-over prompt",
+                       "--by author`", "quote exactly the operator's words that started this skill",
+                       "accept every decision, or review them by id", "one final PR", "Never merge a PR",
+                       "An `open` row stays `open`", "A stage that is partly done is finished, not restarted"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
+
 
 if __name__ == "__main__":
     unittest.main()
