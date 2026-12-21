@@ -12,4 +12,4 @@ A work graph is the resumable state of a program of work. Under `references/`:
 - `ledgers.md`: external node ledgers;
 - `session-tools.md`: optional harness tools (`work_begin`, `work_verdict`, `compact`).
 
-Run `scripts/work_graph.py <command> <graph.md>` (`check`, `decide` and `approve` also accept `<decisions.md>` directly).
+Run `scripts/work_graph.py <command> <graph.md>`.

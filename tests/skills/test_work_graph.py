@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import io
 import json
 import shutil
@@ -1130,6 +1131,149 @@ class SweepTests(CoreCase):
         self.assertEqual(code, 0, lines)
         self.assertFalse((delivered / "graph.md").exists())
         self.assertFalse((sibling / "graph.md").exists())
+
+
+class HandoffTests(CoreCase):
+    """close hands the open lines of the program backlog to the product backlog."""
+
+    PROFILE = "- **backlog:** `docs/sdlc/backlog.md`\n"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name)
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+        self.today = datetime.date.today().isoformat()
+
+    def profile(self, text):
+        path = self.repo / "docs" / "agents" / "profile.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def program(self, name, rows, backlog=None, kind="sdlc"):
+        g = self.make(rows, nodes={"A1": contract()})
+        target = self.repo / "docs" / kind / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(g.root, target)
+        if backlog is not None:
+            (target / "backlog.md").write_text(backlog, encoding="utf-8")
+        return target
+
+    def close(self, target, *flags):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = wg.main(["close", str(target / "graph.md"), *flags])
+        return code, out.getvalue().splitlines()
+
+    def product(self):
+        path = self.repo / "docs" / "sdlc" / "backlog.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def test_carry_node_and_open_line_then_delete_program_backlog(self):
+        self.profile(self.PROFILE)
+        target = self.program("prog", [row("A1", state="TODO")], "# Backlog\n\n- open one\n- ~~struck~~\n")
+        code, lines = self.close(target)
+        self.assertEqual(code, 0, lines)
+        text = self.product().read_text(encoding="utf-8")
+        self.assertIn(f"## prog — {self.today}", text)
+        self.assertIn("- open one", text)
+        self.assertIn("- A1 Node A1 (state: TODO;", text)
+        self.assertFalse((target / "backlog.md").exists())
+        self.assertFalse((target / "graph.md").exists())
+        self.assertIn(f"moved 2 open lines to {self.product()}", lines)
+        self.assertIn(f"dropped 1 closed lines with {target / 'backlog.md'}", lines)
+        self.assertEqual(lines[3], f"ledger: product backlog {self.product()} · moved 2 · skipped 0")
+
+    def test_empty_case_creates_no_product_backlog(self):
+        self.profile(self.PROFILE)
+        target = self.program("prog", [row("A1", state="DONE")], "# Backlog\n\n- ~~struck~~\n- [x] checked\n")
+        code, lines = self.close(target)
+        self.assertEqual(code, 0, lines)
+        self.assertFalse(self.product().exists())
+        self.assertFalse(any("moved" in ln for ln in lines), lines)
+        self.assertFalse((target / "backlog.md").exists())
+        self.assertEqual(len([ln for ln in lines if ln.startswith("ledger:")]), 3)
+
+    def test_no_product_backlog_keeps_open_lines(self):
+        target = self.program("prog", [row("A1", state="DONE")], "# Backlog\n\n- open one\n")
+        code, lines = self.close(target)
+        self.assertEqual(code, 0, lines)
+        self.assertTrue((target / "backlog.md").is_file())
+        self.assertFalse(any("moved" in ln for ln in lines), lines)
+
+    def test_none_turns_the_handoff_off(self):
+        self.profile("- **backlog:** `none`\n")
+        target = self.program("prog", [row("A1", state="DONE")], "# Backlog\n\n- open one\n")
+        code, lines = self.close(target)
+        self.assertEqual(code, 0, lines)
+        self.assertTrue((target / "backlog.md").is_file())
+        self.assertFalse(any("moved" in ln for ln in lines), lines)
+
+    def test_dedupe_against_product_and_batch(self):
+        self.profile(self.PROFILE)
+        self.product().write_text("# Backlog\n\n- already here\n- ~~gone~~\n", encoding="utf-8")
+        target = self.program("prog", [row("A1", state="DONE")], "- already here\n- new\n- new\n- ~~gone~~\n")
+        code, lines = self.close(target)
+        self.assertEqual(code, 0, lines)
+        text = self.product().read_text(encoding="utf-8")
+        self.assertEqual(text.count("already here"), 1)
+        self.assertEqual(text.count("- new"), 1)
+        self.assertIn(f"moved 1 open lines to {self.product()}", lines)
+        self.assertIn(f"skipped 2 lines already in {self.product()}", lines)
+
+    def test_all_duplicates_still_report_and_delete(self):
+        self.profile(self.PROFILE)
+        self.product().write_text("# Backlog\n\n- same\n", encoding="utf-8")
+        target = self.program("prog", [row("A1", state="DONE")], "- same\n")
+        code, lines = self.close(target)
+        self.assertEqual(code, 0, lines)
+        self.assertNotIn("## prog", self.product().read_text(encoding="utf-8"))
+        self.assertIn(f"moved 0 open lines to {self.product()}", lines)
+        self.assertFalse((target / "backlog.md").exists())
+
+    def test_default_is_the_backlog_beside_the_program(self):
+        self.product().parent.mkdir(parents=True, exist_ok=True)
+        self.product().write_text("# Backlog\n", encoding="utf-8")
+        target = self.program("prog", [row("A1", state="DONE")], "- open one\n")
+        code, lines = self.close(target)
+        self.assertEqual(code, 0, lines)
+        self.assertIn("- open one", self.product().read_text(encoding="utf-8"))
+        self.assertFalse((target / "backlog.md").exists())
+
+    def test_same_heading_is_reused(self):
+        self.profile(self.PROFILE)
+        heading = f"## prog — {self.today}"
+        self.product().write_text(f"# Backlog\n\n{heading}\n- first\n", encoding="utf-8")
+        target = self.program("prog", [row("A1", state="DONE")], "- second\n")
+        self.close(target)
+        text = self.product().read_text(encoding="utf-8")
+        self.assertEqual(text.count(heading), 1)
+        self.assertTrue(text.endswith("- first\n- second\n"), text)
+
+    def test_dry_run_writes_nothing(self):
+        self.profile(self.PROFILE)
+        target = self.program("prog", [row("A1", state="TODO")], "- open one\n- ~~struck~~\n")
+        code, lines = self.close(target, "--dry-run")
+        self.assertEqual(code, 0, lines)
+        self.assertFalse(self.product().exists())
+        self.assertTrue((target / "backlog.md").is_file() and (target / "graph.md").is_file())
+        self.assertTrue(any(ln.startswith("would move 2 open lines") for ln in lines), lines)
+        self.assertIn(f"ledger: product backlog {self.product()} · moved 2 · skipped 0", lines)
+        self.assertTrue(any(ln.startswith("would drop 1 closed lines") for ln in lines), lines)
+
+    def test_sweep_hands_off_every_closed_program(self):
+        self.profile(self.PROFILE)
+        hub = self.program("hub", [row("A1", state="DONE")], "- hub item\n")
+        other = self.program("other", [row("A1", state="DONE")], "- other item\n")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = wg.main(["close", str(hub / "graph.md"), "--sweep"])
+        self.assertEqual(code, 0, out.getvalue())
+        text = self.product().read_text(encoding="utf-8")
+        self.assertIn("- hub item", text)
+        self.assertIn("- other item", text)
+        self.assertFalse((hub / "backlog.md").exists() or (other / "backlog.md").exists())
 
 
 if __name__ == "__main__":
