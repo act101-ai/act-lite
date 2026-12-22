@@ -30,8 +30,9 @@ A graph directory holds graph.md (header, node table, Log), nodes/<id>.md (one
 contract per node), history.md (closed rows and old Log entries) and
 decisions.md (the decisions ledger: one table row per decision, with the ids
 D1, D2, ...). `check` validates decisions.md when it exists. When the module
-work_graph_full.py is beside this file, it adds the backlog and the findings
-machinery; this file is the same in every repo that ships the skill.
+work_graph_full.py is beside this file or at plugin/extensions/work_graph_full.py,
+it adds the backlog and the findings machinery. The adjacent file takes precedence;
+this file is the same in every repo that ships the skill.
 """
 
 from __future__ import annotations
@@ -1143,9 +1144,12 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def load_full():
-    """work_graph_full.py from this file's directory, or None when the repo does not ship it."""
-    path = Path(__file__).resolve().parent / "work_graph_full.py"
-    if not path.is_file():
+    """Load the adjacent extension first, then the installed plugin extension."""
+    script = Path(__file__).resolve()
+    paths = (script.parent / "work_graph_full.py",
+             script.parent.parent.parent.parent / "extensions" / "work_graph_full.py")
+    path = next((candidate for candidate in paths if candidate.is_file()), None)
+    if path is None:
         return None
     spec = importlib.util.spec_from_file_location("work_graph_full", path)
     module = importlib.util.module_from_spec(spec)

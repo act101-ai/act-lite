@@ -71,6 +71,25 @@ class GraphDir:
         self._tmp.cleanup()
 
 
+class ExtensionDiscoveryTests(unittest.TestCase):
+    def test_discovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plugin = Path(tmp) / "plugin"
+            scripts = plugin / "skills" / "work-graph" / "scripts"
+            scripts.mkdir(parents=True)
+            legacy = scripts / "work_graph_full.py"
+            installed = plugin / "extensions" / "work_graph_full.py"
+            installed.parent.mkdir()
+            with patch.object(wg, "__file__", str(scripts / "work_graph.py")), patch.dict(sys.modules):
+                self.assertIsNone(wg.load_full())
+                installed.write_text('source = "installed"\n', encoding="utf-8")
+                self.assertEqual(wg.load_full().source, "installed")
+                legacy.write_text('source = "legacy"\n', encoding="utf-8")
+                self.assertEqual(wg.load_full().source, "legacy")
+                installed.unlink()
+                self.assertEqual(wg.load_full().source, "legacy")
+
+
 class CoreCase(unittest.TestCase):
     def make(self, *args, **kwargs):
         g = GraphDir(*args, **kwargs)
