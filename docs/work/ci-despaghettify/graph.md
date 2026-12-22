@@ -31,7 +31,7 @@
 | N11 | Establish independent skills repository handoff | — | DONE | implementation | 81cedcc; acceptance pass |
 | N12 | Migrate skills to one source | N11 | DONE | implementation | 9895d53; acceptance pass |
 | N13 | Prove independent skills delivery | N12 | DONE | implementation | 49e27e4; acceptance pass |
-| N1 | Load trusted topology and validate ADR | N13 | IN-PROGRESS | judgment | wt .worktrees/ci-despaghettify/N1; attempts=0 |
+| N1 | Load trusted topology and validate ADR | N13 | IN-PROGRESS | judgment | wt .worktrees/ci-despaghettify/N1; attempts=1 |
 | N2 | Plan conservative semantic and fallback scope | N1 | TODO | judgment | — |
 | N3 | Run explicit local checks and inspect receipts | N2 | TODO | judgment | — |
 | N4 | Advisory reconciliation of concurrent changes | N3 | TODO | implementation | — |
@@ -53,3 +53,4 @@
 | 2026-12-21 | N13 attempt 1: retry in explicit isolated cwd with pinned source and behavioral checks; missing acceptance files and installation in wrong checkout caused failure. |
 | 2026-12-21 | N13 attempt 2: keep failed: acceptance exit 5 |
 | 2026-12-21 | N13 attempt 2: separate authenticated Git prefetch from credential-free installer using pinned read-only mirror; isolated remote clone lacks authentication. |
+| 2026-12-21 | N1 attempt 1: keep failed: acceptance exit 5 |
