@@ -26,7 +26,7 @@ A full sweep is a proposal, not an active schedule. Its cadence and scope requir
 
 ## Runner mappings
 
-The file mappings are intentionally narrow: a changed mapped test points to itself. They do not establish coverage of source files. Unmapped files, missing impact evidence and uncertain changes require the broader recommendation. In particular, the runtime's file target cannot reliably name a Rust integration test for Cargo: the Rust targeted command is a non-authoritative placeholder and must not be executed as proof. Use the existing CI crate cascade until a validated Rust mapping exists. No runner invocation is enabled by this proposal.
+The mappings are intentionally narrow and do not establish coverage of source files. The Python mappings point to the changed test. For the Rust integration test, the mapped file is the CLI package manifest: Cargo receives it through `--manifest-path`, while `-p act-lite-cli --test query_cli` selects the integration test explicitly. This mapping is local host test evidence only. Unmapped files, missing impact evidence and uncertain changes require the broader recommendation. Do not run a broader suite without approval. Use the existing CI crate cascade as authoritative evidence.
 
 ## Fallback local
 
@@ -38,7 +38,7 @@ Keep all existing required checks and target-specific safeguards. A malformed po
 
 ## Target evidence
 
-The release workflow names x86-64 and AArch64 Linux, x86-64 and AArch64 macOS, and x86-64 Windows builds. Each build and its applicable archive, checksum and smoke checks remains separate. The topology lists these five targets; it does not claim that every smoke check runs on every target. The release workflow is the source for the actual smoke matrix and publication order.
+The executable topology contains one `local-host` target with the runtime's `default` configuration. It uses the machine running the local pilot; it does not select or verify a release platform. The separate, unexecuted release advisory covers x86-64 and AArch64 Linux, x86-64 and AArch64 macOS, and x86-64 Windows. Each release build and its applicable archive, checksum and smoke checks remains separate. The release workflow is the source for the actual smoke matrix and publication order.
 
 There is no candidate-pinned evidence that a test has equivalent semantics across these targets. The equivalence group is empty. Platform APIs, conditional compilation, native dependencies, toolchains and configuration may differ even for identical source. Unknown affected targets require the broader applicable target set. A future evidence record must identify its test scope, targets, configuration, findings and remaining unknowns before any grouping is proposed.
 
