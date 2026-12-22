@@ -1,0 +1,14 @@
+{
+  "repository": "https://github.com/act101-ai/skills.git",
+  "checkout": "/home/kagemartin/Work/skills-n4",
+  "base": "e39963da4ed96c9c75952bfe853dfdf7b9cc14ba",
+  "revision": "bfab1810026201c7f968e8423fe01377450958b7",
+  "paths": [
+    "plugin/skills/ci-verify/SKILL.md",
+    "plugin/skills/ci-verify/scripts/verification.py",
+    "tests/skills/test_ci_reconcile.py"
+  ],
+  "fixture_argv": ["python3", "-I", "-m", "unittest", "discover", "-s", "tests/skills", "-p", "test_ci_reconcile.py", "-v"],
+  "fixture_expected_tests": 6,
+  "result": "pass"
+}
