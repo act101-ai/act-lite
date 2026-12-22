@@ -1,0 +1,13 @@
+{
+  "source": {"path": "/home/kagemartin/Work/skills-n14", "repository": "https://github.com/act101-ai/skills.git", "revision": "deaab8875a0c0309de7a5586c8e2179cfad11d97"},
+  "compositions": [
+    {"path": "/home/kagemartin/Work/act-n14-composition", "repository": "git@github.com:act101-ai/act.git", "revision": "97749acb8094a10d073bf49b9d1b97aa0db6bf5f", "plugin": "act101", "version": "2.9.15"},
+    {"path": "/home/kagemartin/Work/act-lite-composition", "repository": "git@github.com:act101-ai/act-lite.git", "revision": "21e4f0e72c06f991476da84939e11322f577b3d3", "plugin": "act-lite", "version": "1.3.17"}
+  ],
+  "standalone": {"marketplace": "act101-skills-marketplace", "plugin": "act101-skills", "version": "0.1.0", "result": "passed", "commands": ["marketplace add", "install", "list", "uninstall", "list"]},
+  "composition_command": "python3 scripts/compose-skills.py check SOURCE",
+  "composition_result": "passed: 14 skill trees each",
+  "qualification": "Local isolated tests only; independent version 0.1.0 has not had a published update. Update propagation and binary-independent published delivery are not proven.",
+  "cutover": "Publish and verify the independent plugin and update separately; obtain authorization before changing existing distribution. Update both composition pins and check for drift before releasing plugin changes.",
+  "rollback": "Restore the prior plugin distribution and known-good source and composition pins; verify installation and skill trees before switching users back."
+}
