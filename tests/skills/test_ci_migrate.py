@@ -58,12 +58,22 @@ class MigrationTests(unittest.TestCase):
                 self.assertFalse(proposal['grouping_candidates'])
                 self.assertTrue(proposal['blockers'])
 
-    def test_empty_and_missing_timing_block(self):
+    def test_empty_inputs_block(self):
         _, proposal = self.run_migration([], [])
         self.assertEqual(proposal['retirement_status'], 'blocked')
+
+    def test_missing_timing_requires_evidence_without_coverage_blocker(self):
         a = record('check'); del a['timing']
-        _, proposal = self.run_migration([a], [a])
-        self.assertEqual(proposal['retirement_status'], 'blocked')
+        out, proposal = self.run_migration([a], [a])
+        parity = json.loads((out / 'parity.json').read_text())
+        self.assertEqual(proposal['retirement_status'], 'evidence required')
+        self.assertEqual(proposal['blockers'], [])
+        self.assertEqual(proposal['paired_runs'], 'unknown')
+        self.assertEqual(proposal['approval'], 'proposed, not granted')
+        self.assertEqual([f['classification'] for f in parity['findings']], ['true_positive'])
+        self.assertIsNone(parity['findings'][0]['timing'])
+        self.assertEqual(len(parity['timing_unknown']), 2)
+        self.assertIn('Not granted', (out / 'approvals.md').read_text())
 
 
 if __name__ == '__main__':
