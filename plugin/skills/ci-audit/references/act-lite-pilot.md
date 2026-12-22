@@ -1,8 +1,8 @@
 # act-lite shadow pilot fixture comparison
 
-The fixtures read the act-lite proposal at commit `55fbc3a355eeaadddb7e10899ef29d3bcf7215a3`. Run from the skills checkout with `python3 -B -m unittest discover -s tests/skills -p test_ci_pilot.py -v`. `ACT_LITE_PILOT` can select the act-lite checkout that contains that commit. The fixtures read Git objects, not candidate commands.
+The historical comparison used the act-lite proposal at commit `55fbc3a355eeaadddb7e10899ef29d3bcf7215a3`. The portable synthetic fixtures run from the skills checkout with `python3 -B -m unittest discover -s tests/skills -p test_ci_pilot.py -v`; they do not read that commit or execute candidate commands.
 
-The fixture check passed: six tests. These are synthetic path comparisons, not paired workflow runs. The legacy runner expectations are transcribed from the pinned workflow, not measured execution. Skills, a leaf crate, a core crate, the workspace manifest, workflow, launcher, deletion and an unknown path select the expected runner families. That does **not** establish parity: a runner family is not a complete check inventory.
+Synthetic path comparisons are not paired workflow runs. Runner selection alone does **not** establish parity: a runner family is not a complete check inventory.
 
 Known underselection remains. The pilot recommends tests but does not recommend the legacy formatting, check, lint, dependency audit, license, minimum Rust version or launcher shell checks. The Rust targeted command is also a placeholder, not proven coverage. The workflow and unknown-path fixtures select all runner families, but that still does not cover the missing check types. Existing workflows remain authoritative; no checks are retired.
 
@@ -12,29 +12,11 @@ The shadow workflow remains disabled. Protected-base execution, isolation and sa
 
 ## Local deployment fixture
 
-Run `python3 -B -m unittest discover -s tests/skills -p test_ci_local_deploy.py -v` from the independent skills checkout. Set `ACT_LITE_PILOT=/home/kagemartin/Work/act-lite/.worktrees/ci-despaghettify/N9` to select the branch checkout. This fixture uses temporary settings, launcher, fake binaries and cache. It checks selection, a wrong binary with the same version, cache fallback and restoration of the temporary settings. It does not prove that the real branch binary or composed plugin was loaded.
+Run `python3 -B -m unittest discover -s tests/skills -p test_ci_local_deploy.py -v` from the independent skills checkout. The portable fixtures check copied skill identity and the work-graph script in a temporary directory. They do not prove that a real branch binary or composed plugin was loaded.
 
 The local trial must identify the act-lite source commit, built binary path, SHA-256 hash and version, and the independent skills repository and exact revision. Version alone is insufficient: the launcher prefers a same-version executable on `PATH`, then a cached executable. Check the actual selected executable and compare its hash with the branch build; stop on any mismatch. Trial the exact skills revision through the composed plugin in isolated configuration and restore that configuration afterward. Do not alter shared installations or inspect operator repositories during this check.
 
-## Isolated local trial
-
-On Linux x86_64, the trial used act-lite commit `661850aa67258b6cb616bf1417a26863488e75da`, version `1.3.17`, and independent skills commit `1b6c08e120a2df1484c7ce95b51672f172bb511c`. The branch binary SHA-256 was `d12cca14a29ceba63a3d5bbf425a8888f6fc32e16b9318e0064ed3c72db08593`. A copy with that hash is at `/tmp/act-lite-n9-trial.O4NOky/evidence/act-lite`, outside the removable node worktree. Temporary storage can be cleared by the host.
-
-The earlier `/tmp/act-lite-n9-trial.O4NOky/probe.py` checked the running launcher's executable and restored its temporary settings. Its settings file was not a host configuration; it does not prove host loading. The following separate host trial used an isolated home and configuration. The local marketplace manifest contained `{"name":"n9-local","owner":{"name":"local"},"plugins":[{"name":"act-lite","source":"./plugin"}]}` and pointed at the already composed plugin. From `/tmp/act-lite-n9-trial.O4NOky`, the host commands were:
-
-```sh
-env -i HOME=/tmp/act-lite-n9-trial.O4NOky/config CLAUDE_CONFIG_DIR=/tmp/act-lite-n9-trial.O4NOky/config PATH=/usr/bin:/bin /home/kagemartin/.local/bin/claude plugin marketplace add /tmp/act-lite-n9-trial.O4NOky/composition --scope user
-env -i HOME=/tmp/act-lite-n9-trial.O4NOky/config CLAUDE_CONFIG_DIR=/tmp/act-lite-n9-trial.O4NOky/config PATH=/usr/bin:/bin /home/kagemartin/.local/bin/claude plugin install act-lite@n9-local --scope user
-env -i HOME=/tmp/act-lite-n9-trial.O4NOky/config CLAUDE_CONFIG_DIR=/tmp/act-lite-n9-trial.O4NOky/config PATH=/usr/bin:/bin /home/kagemartin/.local/bin/claude plugin details act-lite@n9-local
-python3 -B /tmp/act-lite-n9-trial.O4NOky/config/plugins/cache/n9-local/act-lite/1.3.17/skills/work-graph/scripts/work_graph.py check /tmp/act-lite-n9-trial.O4NOky/fixture/graph.md
-env -i HOME=/tmp/act-lite-n9-trial.O4NOky/config CLAUDE_CONFIG_DIR=/tmp/act-lite-n9-trial.O4NOky/config PATH=/usr/bin:/bin /home/kagemartin/.local/bin/claude plugin uninstall act-lite@n9-local --scope user
-env -i HOME=/tmp/act-lite-n9-trial.O4NOky/config CLAUDE_CONFIG_DIR=/tmp/act-lite-n9-trial.O4NOky/config PATH=/usr/bin:/bin /home/kagemartin/.local/bin/claude plugin marketplace remove n9-local
-env -i HOME=/tmp/act-lite-n9-trial.O4NOky/config CLAUDE_CONFIG_DIR=/tmp/act-lite-n9-trial.O4NOky/config PATH=/usr/bin:/bin /home/kagemartin/.local/bin/claude plugin list
-```
-
-The host inventory listed 14 skills, including `work-graph` and `ci-audit`. The installed `work_graph.py` matched the skills checkout SHA-256 `92c8b8b90f31aa63d9fc271db78813ff2accc3b9b8bcae028eeb0dc2003fc9ce`; its check of a valid synthetic graph returned `ok`. After uninstall and marketplace removal, the host list showed only built-in plugins. Cached files may remain; this is not proof of byte-for-byte restoration of the isolated configuration. The host did not invoke the skill in a model session; the script was run directly from the installed cache.
-
-This fixture and local host trial do not establish behavior on other targets, parity of workflows, or coverage of shipped artifacts. The existing workflows and safeguards remain authoritative. Pause for operator testing and feedback before any pull request; a public release needs separate authorization.
+A local fixture or host trial does not establish behavior on other targets, parity of workflows, or coverage of shipped artifacts. The existing workflows and safeguards remain authoritative. Obtain operator feedback and separate release authorization before publication.
 
 ## Release path proposal
 
