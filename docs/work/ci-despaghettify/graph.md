@@ -12,6 +12,7 @@
 - No native zygo changes; act-lite remains the pilot — D2 as amended by D9.
 - D9 overrides prior skill ownership and skill path assumptions: the independent repository is the sole source; all external work requires authorized access, explicit handoff and in-repo acceptance evidence. The graph runner operates only in the act-lite checkout and cannot commit external repositories.
 - Keep current distribution intact until the replacement is proven; independently version skills and preserve compatibility and rollback. Skill-only updates do not release an app binary — D9.
+- Both plugins ship the skills; standalone skills must not assume either act-lite or act101 is installed. Check optional tool availability and support fallback or explicit tool-specific instructions — design.md §D9.
 - Scoped behavior checks and existing test limits — CLAUDE.md and design.md §7.
 - After graph execution and review, pause before pull request creation for operator local testing and feedback; no public release without separate authorization — D6.
 - Preserve release checks and triggers pending evidence and explicit approval — D5.
