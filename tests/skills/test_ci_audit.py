@@ -32,7 +32,7 @@ class AuditTests(unittest.TestCase):
             result = json.loads(run.stdout)
             self.assertEqual(before, [p.read_bytes() for p in paths])
         labels = {x['classification'] for x in result['findings']}
-        self.assertTrue({'duplicate', 'distinct', 'false_negative', 'unknown', 'flake', 'safe_skip_candidate', 'true_positive'} <= labels)
+        self.assertTrue({'duplicate', 'distinct', 'false_negative', 'flake', 'safe_skip_candidate', 'true_positive'} <= labels)
         self.assertTrue(all(x.get('timing') is None for x in result['findings']))
         self.assertFalse(any(x['classification'] == 'safe_skip_candidate' and x['identity'] in ('different', 'build') for x in result['findings']))
 
@@ -72,6 +72,24 @@ class AuditTests(unittest.TestCase):
             findings = run([a, b], [a])
             self.assertIn('false_negative', labels(findings, kind, 'windows'))
             self.assertNotIn('safe_skip_candidate', labels(findings, kind, 'windows'))
+
+    def test_missing_timing_does_not_make_coverage_unknown(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = Path(tmp) / 'a', Path(tmp) / 'b'
+            a.write_text(json.dumps([record('covered')]))
+            b.write_text(json.dumps([record('covered')]))
+            result = json.loads(subprocess.check_output([sys.executable, str(SCRIPT), '--observed', str(a), '--recommended', str(b)], text=True, timeout=10))
+        self.assertEqual([f['classification'] for f in result['findings']], ['true_positive'])
+        self.assertEqual(len(result['timing_unknown']), 2)
+
+    def test_incomplete_coverage_remains_unknown_with_timing(self):
+        incomplete = record('uncertain', timing=12, evidence_missing=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = Path(tmp) / 'a', Path(tmp) / 'b'
+            a.write_text(json.dumps([incomplete])); b.write_text(json.dumps([incomplete]))
+            result = json.loads(subprocess.check_output([sys.executable, str(SCRIPT), '--observed', str(a), '--recommended', str(b)], text=True, timeout=10))
+        self.assertTrue(any(f['classification'] == 'unknown' for f in result['findings']))
+        self.assertEqual(result['timing_unknown'], [])
 
     def test_unknown_and_context_never_prove_skip(self):
         observed = [record('x'), record('x', 'windows'), record('y', equivalence='portable'), record('y', 'windows', equivalence='portable', evidence_missing=True)]

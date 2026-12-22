@@ -33,9 +33,16 @@ def compare(observed, recommended):
                          'evidence': record.get('evidence', []), 'timing': record.get('timing'),
                          'reason': reason})
 
+    timing_unknown = []
+    for source, records in (('observed', observed), ('recommended', recommended)):
+        for record in records:
+            if record.get('timing') is None:
+                timing_unknown.append({'source': source, 'identity': record.get('identity'),
+                                       'context': record.get('context'), 'target': record.get('target'),
+                                       'config': record.get('config')})
     for record in observed + recommended:
-        if not complete(record) or record.get('timing') is None:
-            add('unknown', record, 'Missing identity, coverage, evidence or timing')
+        if not complete(record):
+            add('unknown', record, 'Missing identity, coverage or evidence')
         if record.get('outcome') == 'flaky':
             add('flake', record, 'Observed flaky outcome')
 
@@ -72,7 +79,7 @@ def compare(observed, recommended):
                 add('distinct', second, 'Evidence identifies different target semantics')
             else:
                 add('unknown', second, 'Equivalence is not established')
-    return {'findings': findings}
+    return {'findings': findings, 'timing_unknown': timing_unknown}
 
 
 def main():
