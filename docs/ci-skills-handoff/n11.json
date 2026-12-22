@@ -1,0 +1,21 @@
+{
+  "repository": "https://github.com/act101-ai/skills.git",
+  "visibility": "PRIVATE",
+  "access": "active organization admin",
+  "checkout": "/home/kagemartin/Work/skills",
+  "revision": "62d05c6936b264236e8ad2e72eceaa4f2579020c",
+  "default_branch": "main",
+  "commands": [
+    {
+      "argv": ["git", "show", "--format=", "--name-only", "HEAD"],
+      "result": 0,
+      "output": "README.md"
+    }
+  ],
+  "setup_results": [
+    {"command": "gh api orgs/act101-ai/memberships/$(gh api user --jq .login) --jq '.state + \" \" + .role'", "result": 0, "output": "active admin"},
+    {"command": "gh repo create act101-ai/skills --private --clone=false", "result": 0, "output": "https://github.com/act101-ai/skills"},
+    {"command": "git push -u origin main", "result": 0, "output": "new branch main -> main; branch main set up to track origin/main"},
+    {"command": "gh repo view act101-ai/skills --json nameWithOwner,visibility,defaultBranchRef --jq '[.nameWithOwner,.visibility,.defaultBranchRef.name] | @tsv'", "result": 0, "output": "act101-ai/skills\tPRIVATE\tmain"}
+  ]
+}
