@@ -13,6 +13,7 @@
 - Scoped behavior checks and existing test limits — CLAUDE.md and design.md §7.
 - After graph execution and review, pause before pull request creation for operator local testing and feedback; no public release without separate authorization — D6.
 - Preserve release checks and triggers pending evidence and explicit approval — D5.
+- Treat cross-target test equivalence as evidence-based; check affected targets for target-specific behavior or unknowns, and distinguish tests from shipped artifact builds and smoke checks — D7; preserve safeguards under D5.
 
 ## Verification floor
 
