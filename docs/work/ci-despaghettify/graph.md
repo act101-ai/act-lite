@@ -2,7 +2,7 @@
 
 <!-- work-graph -->
 
-**Goal:** Ship four reusable CI skills and an advisory act-lite semantic verification pilot.
+**Goal:** Deliver four reusable CI skills and an advisory pilot, test a local branch deployment with the operator, and propose a cheap, frequent release path.
 **Authority:** design.md
 **Run:** parallel=2 · worktrees=.worktrees/ci-despaghettify/ · disk-per-node=—
 
@@ -11,6 +11,8 @@
 - Shadow only; no receipt-based gate waiver; no change to existing required jobs — D3, D5.
 - No native zygo changes — D2.
 - Scoped behavior checks and existing test limits — CLAUDE.md and design.md §7.
+- After graph execution and review, pause before pull request creation for operator local testing and feedback; no public release without separate authorization — D6.
+- Preserve release checks and triggers pending evidence and explicit approval — D5.
 
 ## Verification floor
 
@@ -27,9 +29,11 @@
 | N3 | Run explicit local checks and inspect receipts | N2 | TODO | judgment | — |
 | N4 | Advisory reconciliation of concurrent changes | N3 | TODO | implementation | — |
 | N5 | Audit inventory and parity classification | — | TODO | implementation | — |
-| N6 | Topology architecture and workflow proposals | N4 | TODO | judgment | — |
+| N6 | Topology architecture and workflow proposals | N4, N5 | TODO | judgment | — |
 | N7 | Plan brownfield migration and rollback | N5, N6 | TODO | judgment | — |
 | N8 | Deploy act-lite shadow pilot proposal and test parity | N7 | TODO | judgment | — |
+| N9 | Verify local branch deployment and rollback | N8 | TODO | implementation | — |
+| N10 | Propose frequent low-cost release path | N5, N6, N7, N9 | TODO | judgment | — |
 
 ## Log
 
