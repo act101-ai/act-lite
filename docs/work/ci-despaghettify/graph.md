@@ -2,14 +2,16 @@
 
 <!-- work-graph -->
 
-**Goal:** Deliver four reusable CI skills and an advisory pilot, test a local branch deployment with the operator, and propose a cheap, frequent release path.
+**Goal:** Deliver all skills from one independent source through the marketplace, both plugins and an independent route, with four new CI skills, an advisory pilot and an operator local trial before delivery.
 **Authority:** design.md
 **Run:** parallel=2 · worktrees=.worktrees/ci-despaghettify/ · disk-per-node=—
 
 ## Global constraints
 
 - Shadow only; no receipt-based gate waiver; no change to existing required jobs — D3, D5.
-- No native zygo changes — D2.
+- No native zygo changes; act-lite remains the pilot — D2 as amended by D9.
+- D9 overrides prior skill ownership and skill path assumptions: the independent repository is the sole source; all external work requires authorized access, explicit handoff and in-repo acceptance evidence. The graph runner operates only in the act-lite checkout and cannot commit external repositories.
+- Keep current distribution intact until the replacement is proven; independently version skills and preserve compatibility and rollback. Skill-only updates do not release an app binary — D9.
 - Scoped behavior checks and existing test limits — CLAUDE.md and design.md §7.
 - After graph execution and review, pause before pull request creation for operator local testing and feedback; no public release without separate authorization — D6.
 - Preserve release checks and triggers pending evidence and explicit approval — D5.
@@ -17,22 +19,26 @@
 
 ## Verification floor
 
-- New CI skill fixture checks: `python3 -m unittest discover -s tests/skills -p 'test_ci_*.py' -v`
-- Skill reference integrity: `python3 -m unittest discover -s tests/skills -p test_skill_text.py -k test_citations_resolve -v`
+- CI skill fixture checks in the independent source checkout, invoked and evidenced by in-repo handoff tests under D9: `python3 -m unittest discover -s tests/skills -p 'test_ci_*.py' -v`
+- Skill reference integrity: run `python3 -m unittest discover -s tests/skills -p test_skill_text.py -k test_citations_resolve -v` in the independent skills checkout and record its revision and result in the in-repo handoff — D9.
 - Existing workflow behavior: `python3 -m unittest discover -s tests/scripts -p test_workflow_gates.py -v`
 
 ## Nodes
 
 | ID | Node | Depends | State | Capability | Refs |
 |---|---|---|---|---|---|
-| N1 | Load trusted topology and validate ADR | — | TODO | judgment | — |
+| N11 | Establish independent skills repository handoff | — | TODO | implementation | — |
+| N12 | Migrate skills to one source | N11 | TODO | implementation | — |
+| N13 | Prove independent skills delivery | N12 | TODO | implementation | — |
+| N1 | Load trusted topology and validate ADR | N13 | TODO | judgment | — |
 | N2 | Plan conservative semantic and fallback scope | N1 | TODO | judgment | — |
 | N3 | Run explicit local checks and inspect receipts | N2 | TODO | judgment | — |
 | N4 | Advisory reconciliation of concurrent changes | N3 | TODO | implementation | — |
-| N5 | Audit inventory and parity classification | — | TODO | implementation | — |
+| N5 | Audit inventory and parity classification | N13 | TODO | implementation | — |
 | N6 | Topology architecture and workflow proposals | N4, N5 | TODO | judgment | — |
 | N7 | Plan brownfield migration and rollback | N5, N6 | TODO | judgment | — |
-| N8 | Deploy act-lite shadow pilot proposal and test parity | N7 | TODO | judgment | — |
+| N14 | Prove marketplace and plugin composition | N7, N13 | TODO | implementation | — |
+| N8 | Deploy act-lite shadow pilot proposal and test parity | N14 | TODO | judgment | — |
 | N9 | Verify local branch deployment and rollback | N8 | TODO | implementation | — |
 | N10 | Propose frequent low-cost release path | N5, N6, N7, N9 | TODO | judgment | — |
 
@@ -41,3 +47,4 @@
 | Date | Event |
 |---|---|
 | 2026-12-21 | Draft graph created from design.md; awaiting Gate 1. |
+| 2026-12-21 | D9 amends approved scope in this graph; external milestones require evidence and handoff. |
