@@ -1,0 +1,9 @@
+# Decisions
+
+| ID | Date | Decision | By | Reason | State |
+|---|---|---|---|---|---|
+| D1 | 2026-12-21 | The design and the graph as pushed | author | Freeze at Gate 1 after review; lead handles publication. | proposed |
+| D2 | 2026-12-21 | act-lite hosts the four reusable CI skills and is the pilot repo; native zygo integration is separate. | operator | Ownership question answered by operator. | approved 2026-12-21 "yes" |
+| D3 | 2026-12-21 | Use shadow-only pilot with default-branch policy and runtime, read-only manual remote analysis and no receipt-based waiver; require independent trusted execution and explicit operator approval for later enforcement. | author | A candidate can forge matching hashes, test outcomes or routing; protected deployments are not established by a candidate workflow. Cost: continued legacy checks and operator deployment review; gain: no premature loss of gate coverage. | proposed |
+| D4 | 2026-12-21 | Ship a Python 3.11+ standard-library reference runtime for Git/GitHub proposals, act-lite file reachability and explicit runner maps; defer act101 verdicts/ratchets, authenticated receipts and automatic Git/zygo actions. | author | Static file dependencies are not complete test coverage; external interfaces and authority are not established. Cost: conservative routing and limited adapters; gain: testable runtime with no new native or package dependency. | proposed |
+| D5 | 2026-12-21 | Preserve existing required jobs and release checks; deliver shadow inventory, fixture parity and migration/rollback proposal only. Require approval of real parity evidence and each retirement or async move separately. | author | The repo already scopes checks and no measured safe retirement is supplied. Cost: no immediate gate reduction; gain: measured evidence and reversible migration. | proposed |
