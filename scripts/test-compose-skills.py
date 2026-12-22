@@ -30,7 +30,7 @@ class CompositionTest(unittest.TestCase):
             dest = root / "destination"
             (dest / "scripts").mkdir(parents=True)
             shutil.copy(SCRIPT, dest / "scripts/compose-skills.py")
-            (dest / "scripts/skills-pin.json").write_text(json.dumps({"repository": "https://example.invalid/skills.git", "revision": revision, "skills": skills}))
+            (dest / "scripts/skills-pin.json").write_text(json.dumps({"repository": "https://example.invalid/skills.git", "revision": revision, "skills": skills, "unrelated": ["unrelated"]}))
             other = dest / "plugin/skills/unrelated/SKILL.md"
             other.parent.mkdir(parents=True)
             other.write_text("keep")
@@ -43,7 +43,22 @@ class CompositionTest(unittest.TestCase):
             self.assertEqual(run("update").returncode, 0)
             self.assertEqual(run("check").returncode, 0)
             self.assertEqual(other.read_text(), "keep")
-            self.assertEqual((dest / "plugin/skills/skill-0/SKILL.md").read_text(), "skill-0")
+            managed = dest / "plugin/skills/skill-0/SKILL.md"
+            self.assertEqual(managed.read_text(), "skill-0")
+            managed.chmod(0o755)
+            self.assertNotEqual(run("check").returncode, 0)
+            self.assertEqual(run("update").returncode, 0)
+            obsolete = dest / "plugin/skills/obsolete"
+            obsolete.mkdir()
+            self.assertNotEqual(run("check").returncode, 0)
+            self.assertEqual(run("update").returncode, 0)
+            self.assertFalse(obsolete.exists())
+            link = managed.parent / "link"
+            link.symlink_to(managed)
+            self.assertNotEqual(run("check").returncode, 0)
+            self.assertNotEqual(run("update").returncode, 0)
+            link.unlink()
+            self.assertEqual(run("check").returncode, 0)
 
 
 if __name__ == "__main__":

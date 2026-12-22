@@ -30,19 +30,35 @@ def run():
             subprocess.run(["git", "-C", str(args.source), "archive", revision, "plugin/skills"],
                            stdout=output, check=True)
         with tarfile.open(archive) as source:
+            if any(member.issym() or member.islnk() for member in source.getmembers()):
+                raise SystemExit("refusing symlink in source")
             source.extractall(path=tmp, filter="data")
         trees = Path(tmp) / "plugin/skills"
         names = sorted(p.name for p in trees.iterdir())
         if names != sorted(pin["skills"]) or len(names) != len(set(names)):
             raise SystemExit("pinned skill list does not match source revision")
         dest = ROOT / "plugin/skills"
-        drift = []
+        allowed = set(pin.get("unrelated", []))
+        if dest.is_symlink():
+            raise SystemExit(f"refusing symlink: {dest}")
+        dest.mkdir(parents=True, exist_ok=True)
+        extras = {p.name for p in dest.iterdir()} - set(names) - allowed
+        drift = sorted(extras)
+        if args.action == "update":
+            for name in sorted(extras):
+                target = dest / name
+                if target.is_symlink() or not target.is_dir():
+                    raise SystemExit(f"refusing non-directory or symlink: {target}")
+                shutil.rmtree(target)
+            drift = []
         for name in names:
             src, target = trees / name, dest / name
             if args.action == "update":
                 if target.is_symlink():
                     raise SystemExit(f"refusing symlink: {target}")
                 if target.exists():
+                    if any(p.is_symlink() for p in target.rglob("*")):
+                        raise SystemExit(f"refusing symlink in {target}")
                     shutil.rmtree(target)
                 shutil.copytree(src, target)
             else:

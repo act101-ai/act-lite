@@ -8,28 +8,46 @@ import re
 import subprocess
 import tarfile
 import tempfile
+import time
 import tomllib
 from pathlib import Path, PurePosixPath
 
 
-def execute_local(argv, cwd, runner=subprocess.run, count_format='auto', kind='test'):
+def execute_local(argv, cwd, runner=subprocess.run, count_format='auto', kind='test',
+                  timeout=300, nonempty_tests=False):
     """Run an explicit command and retain its output and test-count evidence."""
     if not isinstance(argv, (list, tuple)) or not argv or any(not isinstance(arg, str) or not arg for arg in argv):
         raise ValueError('expected a nonempty argument vector')
     try:
         result = runner(list(argv), cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                        timeout=10, check=False)
+                        timeout=timeout, check=False)
     except subprocess.TimeoutExpired as error:
-        return {'status': 'unknown', 'log': error.output or b'', 'test_count': None}
+        return {'status': 'unknown', 'log': error.output or b'', 'test_count': None, 'reason': 'test execution timed out'}
     except OSError:
         return {'status': 'unknown', 'log': b'', 'test_count': None}
     log = result.stdout or b''
     if result.returncode:
         return {'status': 'failed', 'log': log, 'test_count': None}
+    if count_format == 'exit-code':
+        return {'status': 'passed' if kind != 'test' or nonempty_tests else 'unknown',
+                'log': log, 'test_count': None}
     patterns = {'python': rb'(?m)^Ran (\d+) tests? in ',
                 'rust': rb'(?m)^test result: ok\. (\d+) passed;'}
     formats = patterns if count_format == 'auto' else (count_format,)
-    counts = [int(value) for name in formats for value in re.findall(patterns[name], log)]
+    counts = []
+    if 'python' in formats:
+        matches = list(re.finditer(patterns['python'], log))
+        for index, match in enumerate(matches):
+            end = matches[index + 1].start() if index + 1 < len(matches) else len(log)
+            summary = re.search(rb'(?m)^OK(?: \(([^\n]*)\))?\s*$', log[match.end():end])
+            if summary:
+                excluded = sum(int(value) for value in re.findall(
+                    rb'(?:skipped|expected failures)=(\d+)', summary.group(1) or b''))
+                counts.append(max(0, int(match.group(1)) - excluded))
+            elif int(match.group(1)) == 0:
+                counts.append(0)
+    if 'rust' in formats:
+        counts.extend(int(value) for value in re.findall(patterns['rust'], log))
     count = sum(counts) if counts else None
     return {'status': 'passed' if kind != 'test' or count else 'unknown', 'log': log, 'test_count': count}
 
@@ -141,9 +159,11 @@ def validate_topology(policy, adr, read_evidence):
     def anchor(value):
         if not isinstance(value, str) or value not in anchors:
             raise TopologyError('missing ADR anchor')
-    runners = _ids(topology['runners'], ('id', 'roots', 'targeted', 'full', 'target_format', 'test_mapping', 'adr'), ('count_format',))
+    runners = _ids(topology['runners'], ('id', 'roots', 'targeted', 'full', 'target_format', 'test_mapping', 'adr'), ('count_format', 'nonempty_tests'))
     for runner in topology['runners']:
-        _enum(runner.get('count_format', 'auto'), ('auto', 'python', 'rust'))
+        _enum(runner.get('count_format', 'auto'), ('auto', 'python', 'rust', 'exit-code'))
+        if not isinstance(runner.get('nonempty_tests', False), bool):
+            raise TopologyError('nonempty_tests must be a boolean')
         for root in _list(runner['roots']):
             _path(root)
         for command in ('targeted', 'full'):
@@ -383,7 +403,7 @@ def select_runners(repo, runners, paths, changes, evidence):
     coverage = {runner['id']: [path for path in affected
                 if any(_within(path, root) for root in runner.get('roots', []))]
                 for runner in runners}
-    uncovered = not affected or any(not any(path in coverage[r['id']] for r in runners)
+    uncovered = not paths or not affected or any(not any(path in coverage[r['id']] for r in runners)
                                     for path in affected)
     if uncovered:
         selected = runners
@@ -411,8 +431,11 @@ def select_runners(repo, runners, paths, changes, evidence):
         if not tests or targeted.count('{target}') != 1 or runner.get('target_format') != 'file':
             unsafe = True
         if unsafe:
+            reason = ('empty diff or uncovered paths' if uncovered else
+                      'impact evidence incomplete; cross-runner dependents unknown' if evidence['status'] != 'complete' else
+                      'coverage or impact is uncertain')
             recommendations.append({'runner': runner['id'], 'argv': runner['full'],
-                                    'reason': 'coverage or impact is uncertain'})
+                                    'reason': reason})
         else:
             for test in sorted(tests):
                 recommendations.append({'runner': runner['id'],
@@ -446,7 +469,8 @@ def target_plan(topology, recommendations, impact_result, policy_commit, candida
             unknowns.add(reason)
             for target in remaining:
                 tests.append({**recommendation, 'target': target, 'covered_targets': [target],
-                              'configuration': configurations[target], 'reason': reason})
+                              'configuration': configurations[target],
+                              'reason': '; '.join(filter(None, (recommendation.get('reason'), reason)))})
     def artifacts(kind):
         return [{'target': target, 'configuration': configurations[target],
                  'reason': f'{kind} required separately for each target'} for target in targets]
@@ -476,11 +500,13 @@ def plan(repo, base_ref, candidate, policy_ref=None, act_lite=None):
     meta = topology.get('meta', {'provider': 'act-lite', 'downgrade': 'degrade'})
     impact_result = (impact(repo, paths, act_lite) if meta['provider'] == 'act-lite'
                      else {'status': 'unknown', 'files': [], 'reason': 'impact provider unavailable'})
-    if impact_result['status'] != 'complete' and meta['downgrade'] == 'fail-closed':
+    if paths and impact_result['status'] != 'complete' and meta['downgrade'] == 'fail-closed':
         raise TopologyError('impact provider unavailable or incomplete')
     changes = changed_records(repo, base, candidate)
     recommendations = select_runners(repo, topology['runners'], paths, changes, impact_result)
     target_checks = target_plan(topology, recommendations, impact_result, policy['base'], candidate)
+    if paths and impact_result['status'] != 'complete':
+        target_checks['unknowns'].append('cross-runner dependents are unknown because impact evidence is incomplete')
     targets = {target['id']: target for target in topology['targets']}
     runners = {runner['id']: runner for runner in topology['runners']}
     for check in target_checks['tests']:
@@ -489,6 +515,7 @@ def plan(repo, base_ref, candidate, policy_ref=None, act_lite=None):
             check['argv'] = target['argv'] + check['argv']
             check['explicit_target'] = True
         check['count_format'] = runners[check['runner']].get('count_format', 'auto')
+        check['nonempty_tests'] = runners[check['runner']].get('nonempty_tests', False)
     return {
         'bindings': {'base': base, 'candidate': candidate, 'tree': tree,
                      'policy': policy['base'], 'policy_hash': policy['policy_hash']},
@@ -514,6 +541,7 @@ def _clean_candidate(repo, candidate, base_ref, base, policy_ref, policy):
 def verify(repo, policy_ref, base_ref, candidate, log_dir, act_lite=None, ci=False, approve_full=False):
     result = {'schema': 1, 'policy_digest': None, 'tree': None, 'result': 'unknown',
               'selection': 'full', 'reason': '', 'failed': [], 'logs': []}
+    selection_reasons = []
     if ci:
         result['reason'] = 'CI execution requires an isolated runner'
         return result
@@ -531,6 +559,7 @@ def verify(repo, policy_ref, base_ref, candidate, log_dir, act_lite=None, ci=Fal
             result['reason'] = 'no test checks selected'
             return result
         full = any('test' not in check for check in checks)
+        selection_reasons = sorted({check['reason'] for check in checks if 'test' not in check and check.get('reason')})
         if full and not approve_full:
             result['reason'] = 'full test scope requires separate approval'
             return result
@@ -546,13 +575,26 @@ def verify(repo, policy_ref, base_ref, candidate, log_dir, act_lite=None, ci=Fal
             raise TopologyError('candidate or base changed before execution')
         log_dir.mkdir(parents=True, exist_ok=True)
         statuses = []
+        unknown_reasons = []
+        deadline = time.monotonic() + 300
         for index, check in enumerate(checks):
-            options = {'count_format': check['count_format']} if check.get('count_format', 'auto') != 'auto' else {}
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                statuses.append('unknown')
+                unknown_reasons.append('verification time budget exhausted')
+                break
+            options = {'timeout': remaining}
+            if check.get('count_format', 'auto') != 'auto':
+                options['count_format'] = check['count_format']
+            if check.get('nonempty_tests', False):
+                options['nonempty_tests'] = True
             execution = execute_local(check['argv'], repo, **options)
             file = log_dir / f'verification-{index}.log'
             file.write_bytes(execution['log'])
-            result['logs'].append({'runner': check['runner'], 'file': str(file)})
+            result['logs'].append({'runner': check['runner'], 'file': file.name})
             statuses.append(execution['status'])
+            if execution['status'] == 'unknown' and execution.get('reason'):
+                unknown_reasons.append(execution['reason'])
             if execution['status'] == 'failed':
                 result['failed'].append(check['runner'])
         if not _clean_candidate(repo, bindings['candidate'], base_ref, bindings['base'], policy_ref, bindings['policy']):
@@ -561,9 +603,14 @@ def verify(repo, policy_ref, base_ref, candidate, log_dir, act_lite=None, ci=Fal
                             'unknown' if 'unknown' in statuses else 'passed')
         result['reason'] = {'passed': 'all selected tests passed', 'failed': 'selected tests failed',
                             'unknown': 'test execution or count is unknown'}[result['result']]
+        if unknown_reasons:
+            result['reason'] += '; ' + '; '.join(sorted(set(unknown_reasons)))
     except (TopologyError, OSError, ValueError) as exc:
         result['result'] = 'unknown'
         result['reason'] = str(exc)
+    finally:
+        if selection_reasons:
+            result['reason'] += '; full selection: ' + '; '.join(selection_reasons)
     return result
 
 
@@ -866,7 +913,7 @@ def main():
         result = verify(args.repo, args.policy_ref, args.base_ref, args.candidate,
                         args.log_dir, args.act_lite, args.ci, args.approve_full)
         print(json.dumps(result, sort_keys=True))
-        return 0 if result['result'] == 'passed' else 1
+        return 0 if result['result'] == 'passed' and not result['failed'] else 1
     try:
         result = plan(args.repo, args.base_ref, args.candidate, args.policy_ref, args.act_lite)
     except TopologyError as exc:
