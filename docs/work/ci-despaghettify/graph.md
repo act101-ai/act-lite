@@ -30,7 +30,7 @@
 |---|---|---|---|---|---|
 | N11 | Establish independent skills repository handoff | — | DONE | implementation | 81cedcc; acceptance pass |
 | N12 | Migrate skills to one source | N11 | DONE | implementation | 9895d53; acceptance pass |
-| N13 | Prove independent skills delivery | N12 | IN-PROGRESS | implementation | wt .worktrees/ci-despaghettify/N13; attempts=0 |
+| N13 | Prove independent skills delivery | N12 | IN-PROGRESS | implementation | wt .worktrees/ci-despaghettify/N13; attempts=1 |
 | N1 | Load trusted topology and validate ADR | N13 | TODO | judgment | — |
 | N2 | Plan conservative semantic and fallback scope | N1 | TODO | judgment | — |
 | N3 | Run explicit local checks and inspect receipts | N2 | TODO | judgment | — |
@@ -49,3 +49,4 @@
 |---|---|
 | 2026-12-21 | Draft graph created from design.md; awaiting Gate 1. |
 | 2026-12-21 | D9 amends approved scope in this graph; external milestones require evidence and handoff. |
+| 2026-12-21 | N13 attempt 1: keep failed: acceptance exit 5 |
