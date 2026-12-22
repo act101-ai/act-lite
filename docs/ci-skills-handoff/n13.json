@@ -1,0 +1,20 @@
+{
+  "repository": "https://github.com/act101-ai/skills.git",
+  "checkout": "/home/kagemartin/Work/skills-n13",
+  "revision": "ae2108d6052eede85794a36337baa39712a5cc63",
+  "installed_copy": "/home/kagemartin/Work/skills-n13-installed",
+  "removed_project": "/tmp/n13-project",
+  "installer_version": "1.12.1",
+  "installer_package": "/tmp/n13-prefetch/_npx/5606f1555d02ef53/node_modules/skills/package.json",
+  "mirror": "/tmp/n13-mirror.git",
+  "git_config": "/tmp/n13-isolated/gitconfig",
+  "install_argv": ["npx", "skills@latest", "add", "act101-ai/skills", "--agent", "claude-code", "--skill", "*", "--copy", "--yes"],
+  "install_result": 0,
+  "discovered": 10,
+  "remove_argv": ["npx", "skills@latest", "remove", "--all", "--agent", "claude-code", "--yes"],
+  "remove_result": 0,
+  "removed": 10,
+  "rewrite": "https://github.com/act101-ai/skills[.git] -> file:///tmp/n13-mirror.git",
+  "isolation": "Installer used an empty environment except HOME, PATH, isolated Git configuration, disabled Git prompts and offline npm cache; no credential helper, host Git configuration or authentication socket was provided.",
+  "qualification": "The installer cloned a read-only local mirror at the pinned revision. Direct private remote authentication by the isolated installer was not proven."
+}
