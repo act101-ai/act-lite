@@ -66,3 +66,4 @@
 | 2026-12-21 | N2 attempt 2: keep failed: acceptance exit 5 |
 | 2026-12-21 | N2 attempt 2: baseline binds revisions and recommends all runners; finish provider validation, mapping and evidence-based grouping before handoff. |
 | 2026-12-21 | N2 attempt 3: keep failed: acceptance exit 5 |
+| 2026-12-21 | N2 attempt 3: retain candidate validation; use bounded provider, mapping, grouping and handoff passes to avoid capacity exhaustion. |
