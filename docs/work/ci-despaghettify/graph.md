@@ -58,3 +58,4 @@
 | 2026-12-21 | N1 attempt 1: retry with code-writing agent; design agent did not implement the acceptance files. |
 | 2026-12-21 | N5 attempt 1: constrain context to parity engine, then guidance and handoff; implementation stopped before code due context exhaustion. |
 | 2026-12-21 | N5 attempt 2: extend comparison to omitted affected targets and retained semantics; current passing fixtures miss coverage gaps. |
+| 2026-12-21 | N1 attempt 2: expose pinned ADR anchor lookup and require scoped consistent supporting findings for equivalence; evidence shape alone insufficient. |
