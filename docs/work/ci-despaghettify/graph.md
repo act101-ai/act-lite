@@ -38,7 +38,7 @@
 | N5 | Audit inventory and parity classification | N13 | DONE | implementation | 2474865; acceptance pass |
 | N6 | Topology architecture and workflow proposals | N4, N5 | DONE | judgment | 969fe58; acceptance pass |
 | N7 | Plan brownfield migration and rollback | N5, N6 | DONE | judgment | cc3f52f; acceptance pass |
-| N14 | Prove marketplace and plugin composition | N7, N13 | TODO | implementation | — |
+| N14 | Prove marketplace and plugin composition | N7, N13 | IN-PROGRESS | implementation | wt .worktrees/ci-despaghettify/N14; attempts=0 |
 | N8 | Deploy act-lite shadow pilot proposal and test parity | N14 | TODO | judgment | — |
 | N9 | Verify local branch deployment and rollback | N8 | TODO | implementation | — |
 | N10 | Propose frequent low-cost release path | N5, N6, N7, N9 | TODO | judgment | — |
