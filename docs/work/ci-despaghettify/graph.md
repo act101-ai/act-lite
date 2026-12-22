@@ -35,7 +35,7 @@
 | N2 | Plan conservative semantic and fallback scope | N1 | TODO | judgment | — |
 | N3 | Run explicit local checks and inspect receipts | N2 | TODO | judgment | — |
 | N4 | Advisory reconciliation of concurrent changes | N3 | TODO | implementation | — |
-| N5 | Audit inventory and parity classification | N13 | IN-PROGRESS | implementation | wt .worktrees/ci-despaghettify/N5; attempts=2 |
+| N5 | Audit inventory and parity classification | N13 | IN-PROGRESS | implementation | wt .worktrees/ci-despaghettify/N5; attempts=3 |
 | N6 | Topology architecture and workflow proposals | N4, N5 | TODO | judgment | — |
 | N7 | Plan brownfield migration and rollback | N5, N6 | TODO | judgment | — |
 | N14 | Prove marketplace and plugin composition | N7, N13 | TODO | implementation | — |
@@ -60,3 +60,4 @@
 | 2026-12-21 | N5 attempt 2: extend comparison to omitted affected targets and retained semantics; current passing fixtures miss coverage gaps. |
 | 2026-12-21 | N1 attempt 2: expose pinned ADR anchor lookup and require scoped consistent supporting findings for equivalence; evidence shape alone insufficient. |
 | 2026-12-21 | N5 attempt 2: keep failed: acceptance exit 5 |
+| 2026-12-21 | N5 attempt 3: keep failed: acceptance exit 5 |
