@@ -36,7 +36,7 @@
 | N3 | Run explicit local checks and inspect receipts | N2 | DONE | judgment | 8711bfb; acceptance pass |
 | N4 | Advisory reconciliation of concurrent changes | N3 | DONE | implementation | b57de4a; acceptance pass |
 | N5 | Audit inventory and parity classification | N13 | DONE | implementation | 2474865; acceptance pass |
-| N6 | Topology architecture and workflow proposals | N4, N5 | TODO | judgment | — |
+| N6 | Topology architecture and workflow proposals | N4, N5 | IN-PROGRESS | judgment | wt .worktrees/ci-despaghettify/N6; attempts=0 |
 | N7 | Plan brownfield migration and rollback | N5, N6 | TODO | judgment | — |
 | N14 | Prove marketplace and plugin composition | N7, N13 | TODO | implementation | — |
 | N8 | Deploy act-lite shadow pilot proposal and test parity | N14 | TODO | judgment | — |
