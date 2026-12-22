@@ -17,7 +17,22 @@ against, the files to review, whether tests are reviewed.
 
 The tools are the `act-lite` MCP server's. The same results come from the
 `act-lite analyze` command (`act-lite analyze patterns …`), so a session
-without the MCP server runs the commands instead.
+without the MCP server runs the commands instead, if the executable is available.
+Check for the MCP tools first, then check `command -v act-lite`. If neither is
+available, use the standalone procedure below. Do not require installation or
+invent analyzer measurements.
+
+### Standalone procedure
+
+Use the read-only diff and file-list rules in step 1 below to identify the
+change, including untracked files and deletion points. Respect the requested
+scope and test selection. Inspect changed functions and nearby source; use
+read-only search and available language tools to look for repeated code and
+import relationships. Report evidenced concerns with file and line locations,
+and identify files and areas not examined. State that this is a partial manual
+review: it does not provide act-lite threshold findings, clone classes or a
+complete impact or cycle analysis. Do not use the analyzer-specific steps or
+report template below for this fallback.
 
 act-lite does not run `git`; you do. Run only the read-only `git` commands
 below. Never stash, reset, check out or commit.

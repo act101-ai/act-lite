@@ -17,7 +17,22 @@ of files to detail, whether tests are audited.
 
 The tools are the `act-lite` MCP server's. The same results come from the
 `act-lite analyze` command (`act-lite analyze hotspots …`), so a session
-without the MCP server runs the commands instead.
+without the MCP server runs the commands instead, if the executable is available.
+Check for the MCP tools first, then check `command -v act-lite`. If neither is
+available, use the standalone procedure below. Do not require installation or
+invent analyzer measurements.
+
+### Standalone procedure
+
+Use read-only file listing and search, source inspection and available language
+tools to examine the requested scope. Respect `top` and the test selection. Look
+for long or deeply nested functions, repeated code and import relationships;
+inspect the evidence before reporting a concern. Report locations, observations
+and practical starting points, with a Coverage and limits section naming the
+files inspected and what was not examined. State that this is a manual, partial
+audit: it does not provide act-lite scores, threshold counts, clone classes or a
+complete dependency analysis. Do not use the analyzer-specific procedure or
+report template below for this fallback.
 
 ## Inputs
 

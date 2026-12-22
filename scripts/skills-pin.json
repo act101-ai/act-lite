@@ -1,0 +1,5 @@
+{
+  "repository": "https://github.com/act101-ai/skills.git",
+  "revision": "deaab8875a0c0309de7a5586c8e2179cfad11d97",
+  "skills": ["audit-debt", "ci-architect", "ci-audit", "ci-migrate", "ci-verify", "define-work", "deliver-work", "diagnose-defect", "execute-work", "map-repo", "plan-work", "review-change", "take-it-from-here", "work-graph"]
+}

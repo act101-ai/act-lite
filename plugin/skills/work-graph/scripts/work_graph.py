@@ -40,6 +40,7 @@ import argparse
 import datetime as dt
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -80,7 +81,8 @@ HISTORY = "history.md"
 DECISIONS = "decisions.md"
 BACKLOG = "backlog.md"
 MARKER = "<!-- work-graph -->"
-SIZE_RE = re.compile(r"(\d+)\s*🥟")
+SIZE_RE = re.compile(r"\bsize\s*=\s*(\d+)\b", re.IGNORECASE)
+LEGACY_SIZE_RE = re.compile(r"(\d+)\s*🥟")
 NODES = "nodes"
 BACKLOG_ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*)$")
 DECISION_HEADER = ("ID", "Date", "Decision", "By", "Reason", "State")
@@ -823,18 +825,46 @@ def backlog_line(graph: Graph, row: Row) -> str:
 
 
 def row_size(row: Row) -> int | None:
-    """The size in 🥟 that the Node or Refs cell of a row carries (`3 🥟`), or None."""
-    match = SIZE_RE.search(row.node) or SIZE_RE.search(row.refs)
+    """Read a neutral size tag, or the legacy size tag, from Node or Refs."""
+    match = (SIZE_RE.search(row.node) or SIZE_RE.search(row.refs)
+             or LEGACY_SIZE_RE.search(row.node) or LEGACY_SIZE_RE.search(row.refs))
     return int(match.group(1)) if match else None
 
 
+def size_symbol() -> str | None:
+    """Get an optional display symbol without requiring zygo."""
+    def symbol(raw: str) -> str | None:
+        try:
+            value = json.loads(raw)
+            result = value.get("symbol") if isinstance(value, dict) else None
+            return result.strip() if isinstance(result, str) and result.strip() else None
+        except (ValueError, TypeError):
+            return None
+
+    session = os.environ.get("ZYGO_SESSION_DIR")
+    if session:
+        try:
+            result = symbol((Path(session) / "work-size.json").read_text(encoding="utf-8"))
+            if result:
+                return result
+        except (OSError, UnicodeError):
+            pass
+    try:
+        result = subprocess.run(["zygo", "work-size", "--json"], capture_output=True,
+                                text=True, timeout=2, check=True)
+        return symbol(result.stdout)
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return None
+
+
 def ledger_summary(graph: Graph, unfinished: list[Row], decision_lines: list[str] | None, backlog_before: int) -> list[str]:
-    """The ledger lines that `close` prints first: nodes by final state with their
-    🥟 totals (a total only when a row of the group carries a size), the decision
-    rows by state (after the closeout row), and the open backlog lines before and after."""
+    """Report node sizes, decision states, and backlog counts."""
+    display = size_symbol()
+
     def group(name: str, rows: list[Row]) -> str:
         sizes = [n for n in map(row_size, rows) if n is not None]
-        return f"{name} {len(rows)}" + (f" ({sum(sizes)} 🥟)" if sizes else "")
+        unit = f" {display}" if display else ""
+        return f"{name} {len(rows)}" + (f" ({sum(sizes)}{unit})" if sizes else "")
 
     rows = graph.all_rows()
     nodes = [("DONE", [r for r in rows if r.state == "DONE"]),

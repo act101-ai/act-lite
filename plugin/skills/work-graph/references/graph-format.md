@@ -35,7 +35,7 @@ Every header rule line (**Ledger:**, **Workflows:**, each Global constraints ite
 
 ## 3. The node table
 
-Columns: ID, Node, Depends, State, Capability, Refs (`graph-template.md`). Refs holds commits, checkout and `attempts=<n>`. A node may optionally carry a size tag `N 🥟` in Node or Refs, summed by `close`.
+Columns: ID, Node, Depends, State, Capability, Refs (`graph-template.md`). Refs holds commits, checkout and `attempts=<n>`. A node may optionally carry a neutral size tag `size=N` in Node or Refs, summed by `close`. Existing `N 🥟` tags remain readable. The total has no unit unless a display symbol is available from `$ZYGO_SESSION_DIR/work-size.json` or `zygo work-size --json`. Zygo is optional; the symbol does not change the stored size.
 
 - IDs: uppercase letters, optional `-`, digits (`N3`, `HUD-12`); never reused.
 - States: `TODO`, `IN-PROGRESS`, `DONE`, `DROPPED(evidence)`. Set only by the tool (`start`, `keep`, `drop`; common §11).
