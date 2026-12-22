@@ -33,7 +33,7 @@
 | N13 | Prove independent skills delivery | N12 | DONE | implementation | 49e27e4; acceptance pass |
 | N1 | Load trusted topology and validate ADR | N13 | DONE | judgment | 7811d54; acceptance pass |
 | N2 | Plan conservative semantic and fallback scope | N1 | DONE | judgment | 5bc4f70; acceptance pass |
-| N3 | Run explicit local checks and inspect receipts | N2 | IN-PROGRESS | judgment | wt .worktrees/ci-despaghettify/N3; attempts=0 |
+| N3 | Run explicit local checks and inspect receipts | N2 | DONE | judgment | 8711bfb; acceptance pass |
 | N4 | Advisory reconciliation of concurrent changes | N3 | TODO | implementation | — |
 | N5 | Audit inventory and parity classification | N13 | DONE | implementation | 2474865; acceptance pass |
 | N6 | Topology architecture and workflow proposals | N4, N5 | TODO | judgment | — |
