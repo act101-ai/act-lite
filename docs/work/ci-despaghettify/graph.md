@@ -32,7 +32,7 @@
 | N12 | Migrate skills to one source | N11 | DONE | implementation | 9895d53; acceptance pass |
 | N13 | Prove independent skills delivery | N12 | DONE | implementation | 49e27e4; acceptance pass |
 | N1 | Load trusted topology and validate ADR | N13 | DONE | judgment | 7811d54; acceptance pass |
-| N2 | Plan conservative semantic and fallback scope | N1 | IN-PROGRESS | judgment | wt .worktrees/ci-despaghettify/N2; attempts=2 |
+| N2 | Plan conservative semantic and fallback scope | N1 | IN-PROGRESS | judgment | wt .worktrees/ci-despaghettify/N2; attempts=3 |
 | N3 | Run explicit local checks and inspect receipts | N2 | TODO | judgment | — |
 | N4 | Advisory reconciliation of concurrent changes | N3 | TODO | implementation | — |
 | N5 | Audit inventory and parity classification | N13 | DONE | implementation | 2474865; acceptance pass |
@@ -65,3 +65,5 @@
 | 2026-12-21 | N2 attempt 1: complete planner on existing source branch; changed-path collector passed but selection, CLI and handoff absent. |
 | 2026-12-21 | N2 attempt 2: keep failed: acceptance exit 5 |
 | 2026-12-21 | N2 attempt 2: baseline binds revisions and recommends all runners; finish provider validation, mapping and evidence-based grouping before handoff. |
+| 2026-12-21 | N2 attempt 3: keep failed: acceptance exit 5 |
+| 2026-12-21 | N2 attempt 3: retain candidate validation; use bounded provider, mapping, grouping and handoff passes to avoid capacity exhaustion. |
