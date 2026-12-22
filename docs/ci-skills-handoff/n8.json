@@ -1,0 +1,16 @@
+{
+  "skills_repository": "https://github.com/act101-ai/skills.git",
+  "skills_object_store": "/home/kagemartin/Work/skills",
+  "skills_revision": "b1454040d232b880333cae5fcf9c94bb53310a4f",
+  "pilot_revision": "55fbc3a355eeaadddb7e10899ef29d3bcf7215a3",
+  "pilot_base": "177f4ae94b74a5c4393f72c092faf1a51526271c",
+  "fixture_argv": ["python3", "-I", "-m", "unittest", "discover", "-s", "tests/skills", "-p", "test_ci_pilot.py", "-v"],
+  "fixture_expected_tests": 6,
+  "result": "pass",
+  "contract": "advisory detection, not parity",
+  "omissions": ["formatting", "check", "lint", "dependency audit", "license", "minimum Rust version", "launcher shell checks", "proven Rust targeted coverage"],
+  "target_grouping": "synthetic only",
+  "disabled_workflow_and_protection": "unverified",
+  "candidate_execution": "none",
+  "limitations": "Legacy scope expectations are transcribed, not measured workflow runs. The five release targets are accounting entries, not proof of equivalent checks. No real paired runs or evidenced portable target group exist. Existing workflows remain authoritative."
+}
