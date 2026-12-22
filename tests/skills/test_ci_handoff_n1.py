@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 REPOSITORY = 'https://github.com/act101-ai/skills.git'
 BASE = 'ae2108d6052eede85794a36337baa39712a5cc63'
-REVISION = 'e0e6bb30cbae9c963b2d6be0a2d472e86ce92bf4'
+REVISION = '33ecaec6432c0ff1ac0419f191c18a42324c75a6'
 PATHS = ['plugin/skills/ci-verify/scripts/verification.py', 'tests/skills/test_ci_topology.py']
 COMMAND = ['python3', '-I', '-m', 'unittest', 'discover', '-s', 'tests/skills', '-p', 'test_ci_topology.py', '-v']
 
@@ -20,7 +20,7 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(evidence['revision'], REVISION)
         self.assertEqual(evidence['paths'], PATHS)
         self.assertEqual(evidence['fixture_argv'], COMMAND)
-        self.assertEqual(evidence['fixture_expected_tests'], 6)
+        self.assertEqual(evidence['fixture_expected_tests'], 7)
         self.assertEqual(evidence['result'], 'pass')
         checkout = Path(evidence['checkout'])
         self.assertTrue(checkout.is_dir(), 'independent skills checkout is required')
@@ -39,7 +39,7 @@ class HandoffTests(unittest.TestCase):
         result = subprocess.run(COMMAND, cwd=checkout, env=env, capture_output=True, text=True, timeout=10)
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 0, output)
-        self.assertIn('Ran 6 tests', output)
+        self.assertIn('Ran 7 tests', output)
         self.assertNotIn('skipped=', output)
         self.assertIn('\nOK', output)
 
