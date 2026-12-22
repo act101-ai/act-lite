@@ -1,0 +1,13 @@
+{
+  "repository": "https://github.com/act101-ai/skills.git",
+  "checkout": "/home/kagemartin/Work/skills-n1",
+  "base": "ae2108d6052eede85794a36337baa39712a5cc63",
+  "revision": "33ecaec6432c0ff1ac0419f191c18a42324c75a6",
+  "paths": [
+    "plugin/skills/ci-verify/scripts/verification.py",
+    "tests/skills/test_ci_topology.py"
+  ],
+  "fixture_argv": ["python3", "-I", "-m", "unittest", "discover", "-s", "tests/skills", "-p", "test_ci_topology.py", "-v"],
+  "fixture_expected_tests": 7,
+  "result": "pass"
+}

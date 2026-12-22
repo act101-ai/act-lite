@@ -17,7 +17,21 @@ of files to detail, whether tests are included.
 
 The tools are the `act-lite` MCP server's. The same results come from the
 `act-lite query` and `act-lite analyze` commands, so a session without the MCP
-server runs the commands instead.
+server runs the commands instead, if the executable is available. Check for
+the MCP tools first, then check `command -v act-lite`. If neither is available,
+use the standalone procedure below. Do not require installation or invent
+analyzer measurements.
+
+### Standalone procedure
+
+Use read-only file listing and search to identify the requested scope, file
+types and entry points. Inspect source and available language-tool output for
+notable areas and their import relationships. Respect `top` and the test
+selection. Report observed files, relationships and evidence, and name the
+files and relationships not examined. State that this is a partial map: file
+types are only an approximation of languages, and neither complexity scores
+nor a complete dependency graph are available. Do not use the analyzer-specific
+procedure or report template below for this fallback.
 
 ## Inputs
 

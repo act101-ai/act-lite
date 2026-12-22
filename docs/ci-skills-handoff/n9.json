@@ -1,0 +1,16 @@
+{
+  "skills_repository": "https://github.com/act101-ai/skills.git",
+  "skills_revision": "c1be2ce3596021c34abaada23a86f12a4c761be0",
+  "trial_skills_revision": "1b6c08e120a2df1484c7ce95b51672f172bb511c",
+  "source_revision": "661850aa67258b6cb616bf1417a26863488e75da",
+  "binary": "/tmp/act-lite-n9-trial.O4NOky/evidence/act-lite",
+  "binary_sha256": "d12cca14a29ceba63a3d5bbf425a8888f6fc32e16b9318e0064ed3c72db08593",
+  "binary_version": "act-lite 1.3.17",
+  "target": "Linux x86_64",
+  "fixture_argv": ["python3", "-B", "-m", "unittest", "discover", "-s", "tests/skills", "-p", "test_ci_local_deploy.py", "-v"],
+  "fixture_expected_tests": 3,
+  "trial": "isolated native discovery, installed script execution, uninstall and marketplace removal",
+  "rollback": "isolated registration removed; cached files may remain; byte-exact configuration restoration not established",
+  "limits": "no model invocation, cross-target parity, or shipped artifact coverage; existing safeguards remain authoritative",
+  "feedback": "operator testing and feedback required before any pull request; public release requires separate authorization"
+}

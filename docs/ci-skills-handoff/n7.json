@@ -1,0 +1,16 @@
+{
+  "repository": "https://github.com/act101-ai/skills.git",
+  "checkout": "/home/kagemartin/Work/skills-n7",
+  "base": "e5f66ffc82305f5c76aaee78e925c2cea1cb0fb4",
+  "revision": "a1c6f29b858f6611d990fde4b87fc97da2457d70",
+  "paths": [
+    "plugin/skills/ci-migrate/SKILL.md",
+    "plugin/skills/ci-migrate/scripts/migration.py",
+    "plugin/skills/ci-audit/scripts/parity.py",
+    "plugin/skills/work-graph/scripts/work_graph.py",
+    "tests/skills/test_ci_migrate.py"
+  ],
+  "fixture_argv": ["python3", "-I", "-m", "unittest", "discover", "-s", "tests/skills", "-p", "test_ci_migrate.py", "-v"],
+  "fixture_expected_tests": 3,
+  "result": "pass"
+}

@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[2] / "plugin" / "skills" / "work-graph" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -68,6 +69,25 @@ class GraphDir:
 
     def close(self):
         self._tmp.cleanup()
+
+
+class ExtensionDiscoveryTests(unittest.TestCase):
+    def test_discovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plugin = Path(tmp) / "plugin"
+            scripts = plugin / "skills" / "work-graph" / "scripts"
+            scripts.mkdir(parents=True)
+            legacy = scripts / "work_graph_full.py"
+            installed = plugin / "extensions" / "work_graph_full.py"
+            installed.parent.mkdir()
+            with patch.object(wg, "__file__", str(scripts / "work_graph.py")), patch.dict(sys.modules):
+                self.assertIsNone(wg.load_full())
+                installed.write_text('source = "installed"\n', encoding="utf-8")
+                self.assertEqual(wg.load_full().source, "installed")
+                legacy.write_text('source = "legacy"\n', encoding="utf-8")
+                self.assertEqual(wg.load_full().source, "legacy")
+                installed.unlink()
+                self.assertEqual(wg.load_full().source, "legacy")
 
 
 class CoreCase(unittest.TestCase):
@@ -937,7 +957,8 @@ class CloseTests(CoreCase):
         self.assertNotIn("D2", (g.root / "decisions.md").read_text(encoding="utf-8"))
         self.assertTrue(g.graph.exists() and (g.root / "nodes").exists())
 
-    def test_close_prints_the_ledger_summary_first(self):
+    @patch.object(wg, "size_symbol", return_value=None)
+    def test_close_prints_the_ledger_summary_first(self, _symbol):
         g = self.make([row("A1", state="DONE", node="Node A1 (3 🥟)"), row("A2", state="DONE", node="Node A2 (5 🥟)"),
                        row("A3", state="DROPPED(see D3)"), row("A4", state="TODO", node="Node A4 (8 🥟)")],
                       history=[row("A0", state="DONE", node="Node A0 (2 🥟)")])
@@ -951,7 +972,7 @@ class CloseTests(CoreCase):
             code, lines = self.run_close_raw(g, *flags)
             self.assertEqual(code, 0, lines)
             self.assertEqual(lines[:3], [
-                "ledger: nodes DONE 3 (10 🥟) · DROPPED 1 · carried to backlog 1 (8 🥟)",
+                "ledger: nodes DONE 3 (10) · DROPPED 1 · carried to backlog 1 (8)",
                 "ledger: decisions approved 1 · proposed 2 · open 1 · replaced 1",
                 "ledger: backlog open lines before 1 · after 2"])
 

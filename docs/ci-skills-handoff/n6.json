@@ -1,0 +1,15 @@
+{
+  "repository": "https://github.com/act101-ai/skills.git",
+  "checkout": "/home/kagemartin/Work/skills-n6",
+  "base": "2005e416eb2adbc56c8cf0a30623943bd0aca755",
+  "revision": "d0af82457669a9b87a1f070af7c0c4c37e587692",
+  "paths": [
+    "plugin/skills/ci-architect/SKILL.md",
+    "plugin/skills/ci-architect/references/topology.md",
+    "plugin/skills/ci-verify/scripts/verification.py",
+    "tests/skills/test_ci_render.py"
+  ],
+  "fixture_argv": ["python3", "-I", "-m", "unittest", "discover", "-s", "tests/skills", "-p", "test_ci_render.py", "-v"],
+  "fixture_expected_tests": 5,
+  "result": "pass"
+}

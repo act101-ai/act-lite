@@ -1,0 +1,80 @@
+equivalence_groups = []
+
+[meta]
+schema = 1
+adr = "docs/adr/0001-verification-topology.md"
+provider = "act-lite"
+downgrade = "degrade"
+mode = "shadow"
+
+[receipt]
+mode = "best-effort"
+bind = ["base", "tree", "topology"]
+cache = ".zygo/cache/last-receipt.json"
+
+[reconciliation]
+strategy = "manual"
+max_attempts = 3
+
+[[runners]]
+id = "skills"
+roots = ["plugin/skills", "tests/skills"]
+targeted = ["python3", "-m", "unittest", "{target}"]
+full = ["python3", "-m", "unittest", "discover", "-s", "tests/skills", "-v"]
+target_format = "file"
+test_mapping = { "tests/skills/test_skill_text.py" = ["tests/skills/test_skill_text.py"] }
+adr = "#runner-mappings"
+
+[[runners]]
+id = "scripts"
+roots = ["plugin/bin", "tests/scripts", "install.sh", "install.ps1", "scripts"]
+targeted = ["python3", "-m", "unittest", "{target}"]
+full = ["python3", "-m", "unittest", "discover", "-s", "tests/scripts", "-v"]
+target_format = "file"
+test_mapping = { "tests/scripts/test_plugin_launcher.py" = ["tests/scripts/test_plugin_launcher.py"] }
+adr = "#runner-mappings"
+
+[[runners]]
+id = "rust"
+roots = ["crates", "vendor", "Cargo.toml", "Cargo.lock"]
+targeted = ["cargo", "test", "-p", "act-lite-cli", "--test", "query_cli", "--manifest-path", "{target}"]
+full = ["cargo", "test", "--workspace", "--no-fail-fast"]
+target_format = "file"
+test_mapping = { "crates/act-lite-cli/tests/query_cli.rs" = ["crates/act-lite-cli/Cargo.toml"] }
+adr = "#runner-mappings"
+
+[tiers.local]
+execution = "manual"
+checks = ["mapped tests or broader recommendation"]
+kind = "test"
+runners = ["skills", "scripts", "rust"]
+trigger = "manual"
+provider = "optional"
+adr = "#local"
+
+[tiers.integration]
+execution = "manual"
+checks = ["existing CI and skills workflows remain authoritative"]
+kind = "test"
+runners = ["skills", "scripts", "rust"]
+trigger = "manual"
+provider = "optional"
+adr = "#integration"
+
+[tiers.async]
+execution = "manual"
+checks = ["proposed full sweep, not scheduled"]
+kind = "test"
+runners = ["skills", "scripts", "rust"]
+trigger = "manual"
+provider = "optional"
+adr = "#async"
+cadence = "not approved"
+
+[fallbacks]
+full_local = "#fallback-local"
+integration = "#fallback-integration"
+
+[[targets]]
+id = "local-host"
+configuration = "default"

@@ -1,0 +1,13 @@
+{
+  "repository": "https://github.com/act101-ai/skills.git",
+  "checkout": "/home/kagemartin/Work/skills-n5",
+  "revision": "1ba7b50317ca99f252432f23055a42e6defe9664",
+  "files": [
+    "plugin/skills/ci-audit/SKILL.md",
+    "plugin/skills/ci-audit/scripts/parity.py",
+    "tests/skills/test_ci_audit.py"
+  ],
+  "fixture_command": ["python3", "-m", "unittest", "discover", "-s", "tests/skills", "-p", "test_ci_audit.py", "-v"],
+  "fixture_result": 0,
+  "qualification": "Fixtures are not production parity evidence."
+}

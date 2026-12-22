@@ -1,0 +1,10 @@
+{
+  "skills_repository": "https://github.com/act101-ai/skills.git",
+  "skills_revision": "001906a995fff1e22a285786855fc3d1214890cc",
+  "pilot_revision": "55fbc3a355eeaadddb7e10899ef29d3bcf7215a3",
+  "proposal": "plugin/skills/ci-audit/references/act-lite-pilot.md",
+  "fixture": "tests/skills/test_ci_release_path.py",
+  "fixture_argv": ["python3", "-B", "-m", "unittest", "discover", "-s", "tests/skills", "-p", "test_ci_release_path.py", "-v"],
+  "fixture_expected_tests": 6,
+  "limits": "offline proposal only; no release, dispatch or published-asset checks; existing safeguards remain authoritative"
+}

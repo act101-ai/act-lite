@@ -1,0 +1,14 @@
+{
+  "repository": "https://github.com/act101-ai/skills.git",
+  "checkout": "/home/kagemartin/Work/skills-n3",
+  "base": "86164a449ffdc23318730965ac846c77da43303f",
+  "revision": "f1de265633466e1140243b99277f6621e07e8692",
+  "paths": [
+    "plugin/skills/ci-verify/SKILL.md",
+    "plugin/skills/ci-verify/scripts/verification.py",
+    "tests/skills/test_ci_verify.py"
+  ],
+  "fixture_argv": ["python3", "-I", "-m", "unittest", "discover", "-s", "tests/skills", "-p", "test_ci_verify.py", "-v"],
+  "fixture_expected_tests": 16,
+  "result": "pass"
+}
