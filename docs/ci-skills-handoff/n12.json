@@ -1,0 +1,114 @@
+{
+  "repository": "https://github.com/act101-ai/skills.git",
+  "checkout": "/home/kagemartin/Work/skills-n12",
+  "revision": "7b141000308b134a50c1668092afbc093b65ea03",
+  "paths": [
+    "plugin/skills/audit-debt/SKILL.md",
+    "plugin/skills/define-work/SKILL.md",
+    "plugin/skills/deliver-work/SKILL.md",
+    "plugin/skills/diagnose-defect/SKILL.md",
+    "plugin/skills/execute-work/SKILL.md",
+    "plugin/skills/map-repo/SKILL.md",
+    "plugin/skills/plan-work/SKILL.md",
+    "plugin/skills/review-change/SKILL.md",
+    "plugin/skills/take-it-from-here/SKILL.md",
+    "plugin/skills/work-graph/SKILL.md",
+    "plugin/skills/work-graph/references/graph-format.md",
+    "plugin/skills/work-graph/references/graph-template.md",
+    "plugin/skills/work-graph/references/ledgers.md",
+    "plugin/skills/work-graph/references/node-template.md",
+    "plugin/skills/work-graph/references/process-common.md",
+    "plugin/skills/work-graph/references/session-tools.md",
+    "plugin/skills/work-graph/scripts/work_graph.py",
+    "plugin/skills/work-graph/scripts/work_graph_run.py",
+    "tests/skills/test_skill_text.py",
+    "tests/skills/test_work_graph.py",
+    "tests/skills/test_work_graph_run.py"
+  ],
+  "skills": [
+    "audit-debt",
+    "define-work",
+    "deliver-work",
+    "diagnose-defect",
+    "execute-work",
+    "map-repo",
+    "plan-work",
+    "review-change",
+    "take-it-from-here",
+    "work-graph"
+  ],
+  "checks": [
+    {
+      "argv": [
+        "python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests/skills",
+        "-p",
+        "test_skill_text.py",
+        "-k",
+        "test_citations_resolve",
+        "-v"
+      ],
+      "result": 0,
+      "tests": 1,
+      "output": "OK"
+    },
+    {
+      "argv": [
+        "python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests/skills",
+        "-p",
+        "test_skill_text.py",
+        "-k",
+        "test_commands_match_the_tool",
+        "-v"
+      ],
+      "result": 0,
+      "tests": 1,
+      "output": "OK"
+    },
+    {
+      "argv": [
+        "python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests/skills",
+        "-p",
+        "test_work_graph.py",
+        "-k",
+        "test_valid_graph_passes",
+        "-v"
+      ],
+      "result": 0,
+      "tests": 1,
+      "output": "OK"
+    },
+    {
+      "argv": [
+        "python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests/skills",
+        "-p",
+        "test_work_graph.py",
+        "-k",
+        "test_cycle_refused",
+        "-v"
+      ],
+      "result": 0,
+      "tests": 1,
+      "output": "OK"
+    }
+  ]
+}
