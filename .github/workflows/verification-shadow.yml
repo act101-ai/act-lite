@@ -1,0 +1,23 @@
+# Disabled proposal. Confirm the deployment premises in the ADR before activation.
+# This job intentionally does not fetch or execute a candidate, or emit a verdict.
+name: Verification shadow proposal
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: Optional candidate commit SHA, treated only as untrusted data
+        required: false
+        type: string
+      legacy_run:
+        description: Optional legacy run identifier for a future comparison
+        required: false
+        type: string
+permissions:
+  contents: read
+jobs:
+  shadow-proposal:
+    if: ${{ false && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deployment not approved
+        run: printf '%s\n' 'Proposal only; no candidate analysis or execution.'
