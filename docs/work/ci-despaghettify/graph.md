@@ -55,3 +55,4 @@
 | 2026-12-21 | N13 attempt 2: separate authenticated Git prefetch from credential-free installer using pinned read-only mirror; isolated remote clone lacks authentication. |
 | 2026-12-21 | N1 attempt 1: keep failed: acceptance exit 5 |
 | 2026-12-21 | N5 attempt 1: keep failed: acceptance exit 5 |
+| 2026-12-21 | N1 attempt 1: retry with code-writing agent; design agent did not implement the acceptance files. |
