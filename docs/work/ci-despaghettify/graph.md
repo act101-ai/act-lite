@@ -62,3 +62,4 @@
 | 2026-12-21 | N5 attempt 2: keep failed: acceptance exit 5 |
 | 2026-12-21 | N5 attempt 3: keep failed: acceptance exit 5 |
 | 2026-12-21 | N2 attempt 1: keep failed: acceptance exit 5 |
+| 2026-12-21 | N2 attempt 1: complete planner on existing source branch; changed-path collector passed but selection, CLI and handoff absent. |
