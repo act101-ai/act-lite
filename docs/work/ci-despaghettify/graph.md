@@ -52,3 +52,4 @@
 | 2026-12-21 | N13 attempt 1: keep failed: acceptance exit 5 |
 | 2026-12-21 | N13 attempt 1: retry in explicit isolated cwd with pinned source and behavioral checks; missing acceptance files and installation in wrong checkout caused failure. |
 | 2026-12-21 | N13 attempt 2: keep failed: acceptance exit 5 |
+| 2026-12-21 | N13 attempt 2: separate authenticated Git prefetch from credential-free installer using pinned read-only mirror; isolated remote clone lacks authentication. |
