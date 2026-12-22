@@ -64,3 +64,4 @@
 | 2026-12-21 | N2 attempt 1: keep failed: acceptance exit 5 |
 | 2026-12-21 | N2 attempt 1: complete planner on existing source branch; changed-path collector passed but selection, CLI and handoff absent. |
 | 2026-12-21 | N2 attempt 2: keep failed: acceptance exit 5 |
+| 2026-12-21 | N2 attempt 2: baseline binds revisions and recommends all runners; finish provider validation, mapping and evidence-based grouping before handoff. |
