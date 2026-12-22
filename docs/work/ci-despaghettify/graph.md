@@ -28,7 +28,7 @@
 | ID | Node | Depends | State | Capability | Refs |
 |---|---|---|---|---|---|
 | N11 | Establish independent skills repository handoff | — | DONE | implementation | 81cedcc; acceptance pass |
-| N12 | Migrate skills to one source | N11 | TODO | implementation | — |
+| N12 | Migrate skills to one source | N11 | IN-PROGRESS | implementation | wt .worktrees/ci-despaghettify/N12; attempts=0 |
 | N13 | Prove independent skills delivery | N12 | TODO | implementation | — |
 | N1 | Load trusted topology and validate ADR | N13 | TODO | judgment | — |
 | N2 | Plan conservative semantic and fallback scope | N1 | TODO | judgment | — |
