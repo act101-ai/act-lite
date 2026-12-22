@@ -50,3 +50,4 @@
 | 2026-12-21 | Draft graph created from design.md; awaiting Gate 1. |
 | 2026-12-21 | D9 amends approved scope in this graph; external milestones require evidence and handoff. |
 | 2026-12-21 | N13 attempt 1: keep failed: acceptance exit 5 |
+| 2026-12-21 | N13 attempt 1: retry in explicit isolated cwd with pinned source and behavioral checks; missing acceptance files and installation in wrong checkout caused failure. |
